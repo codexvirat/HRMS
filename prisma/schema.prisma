@@ -1,5 +1,5 @@
-// Foundation schema — multi-tenant + RBAC scaffolding only.
-// Feature-module tables (PMS/POS/Inventory/Finance/CRM/etc.) are added in their own phases.
+// Foundation schema — multi-tenant + RBAC scaffolding, plus each feature
+// module's tables added in that module's own phase.
 // Better Auth's Session/Account/Verification tables are added in the Authentication phase.
 
 generator client {
@@ -134,4 +134,44 @@ model AuditLog {
 
   @@index([organizationId, createdAt])
   @@map("audit_logs")
+}
+
+// --- Landing Website (Phase 1) -------------------------------------------
+// Anonymous prospect leads captured from the public marketing site, before
+// any Organization exists — not tenant-scoped. Reviewed later by the Admin
+// module.
+
+model ContactSubmission {
+  id        String   @id @default(cuid())
+  name      String
+  email     String
+  company   String?
+  message   String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("contact_submissions")
+}
+
+model DemoBookingRequest {
+  id            String            @id @default(cuid())
+  name          String
+  email         String
+  company       String?
+  phone         String?
+  preferredDate DateTime?
+  notes         String?
+  status        DemoBookingStatus @default(PENDING)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  @@index([createdAt])
+  @@map("demo_booking_requests")
+}
+
+enum DemoBookingStatus {
+  PENDING
+  CONTACTED
+  SCHEDULED
+  CANCELLED
 }
