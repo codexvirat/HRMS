@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { requireActiveOrganizationId } from '@/core/infrastructure/auth/session';
 import { prisma } from '@/core/infrastructure/db/prisma';
 import { consumeForOrder } from '@/features/inventory/actions/consumption.action';
+import { postPosSaleJournalEntry } from '@/features/finance/actions/pos-sale.action';
 
 import { computeOrderTotals } from '../data/orders';
 import { checkoutAdjustmentsSchema, paymentSchema } from '../schemas/checkout.schema';
@@ -113,11 +114,15 @@ export async function recordPayment(
     // Best-effort: recipe-based stock deduction never blocks a completed
     // sale (see consumeForOrder's doc comment).
     await consumeForOrder(orderId, organizationId);
+    // Best-effort: ledger posting never blocks a completed sale either
+    // (see postPosSaleJournalEntry's doc comment).
+    await postPosSaleJournalEntry(orderId, organizationId);
   }
 
   revalidatePath(`/pos/orders/${orderId}`);
   revalidatePath('/pos/orders');
   revalidatePath('/pos/tables');
   revalidatePath('/dashboard');
+  revalidatePath('/finance');
   return { success: true };
 }

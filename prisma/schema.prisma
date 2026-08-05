@@ -57,6 +57,14 @@ model Organization {
   stockLedgerEntries  StockLedgerEntry[]
   recipes             Recipe[]
 
+  chartOfAccounts ChartOfAccount[]
+  journalEntries  JournalEntry[]
+  invoicePayments InvoicePayment[]
+  bankAccounts    BankAccount[]
+  taxRates        TaxRate[]
+  expenses        Expense[]
+  creditNotes     CreditNote[]
+
   @@map("organizations")
 }
 
@@ -382,6 +390,8 @@ model Invoice {
   organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   reservation  Reservation       @relation(fields: [reservationId], references: [id])
   lineItems    InvoiceLineItem[]
+  payments     InvoicePayment[]
+  creditNotes  CreditNote[]
 
   @@unique([organizationId, invoiceNumber])
   @@index([organizationId])
@@ -580,6 +590,7 @@ model PosOrder {
   tables       PosOrderTable[]
   items        PosOrderItem[]
   payments     PosPayment[]
+  creditNotes  CreditNote[]
 
   @@index([organizationId])
   @@map("pos_orders")
@@ -756,6 +767,7 @@ model Supplier {
 
   organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   purchaseOrders PurchaseOrder[]
+  expenses       Expense[]
 
   @@index([organizationId])
   @@map("suppliers")
@@ -940,4 +952,207 @@ model RecipeIngredient {
 
   @@index([recipeId])
   @@map("recipe_ingredients")
+}
+
+// --- Finance (Phase 7) ------------------------------------------------------
+//
+// Double-entry accounting layered on top of the existing PMS/POS billing
+// flows. Invoices (PMS) and PosOrders (POS) already carry their own totals —
+// Finance doesn't duplicate that math, it posts a JournalEntry whenever real
+// cash movement happens against them (a payment received, a refund, an
+// expense paid), so the ledger always reflects settled money, not billed
+// amounts. See postJournalEntry() in src/features/finance for the invariant
+// enforced on every entry: sum(debit) === sum(credit).
+
+enum AccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+}
+
+// Per-organization chart of accounts. A fixed set of `isSystem` accounts is
+// seeded lazily (see ensureDefaultAccounts()) the first time an org touches
+// Finance, so every posting helper always has a well-known account to book
+// against; orgs can add their own accounts on top for custom expense/income
+// categories.
+model ChartOfAccount {
+  id             String      @id @default(cuid())
+  organizationId String
+  code           String
+  name           String
+  type           AccountType
+  isSystem       Boolean     @default(false)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  journalLines JournalLine[]
+  expenses     Expense[]
+  bankAccounts BankAccount[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId])
+  @@map("chart_of_accounts")
+}
+
+enum JournalSourceType {
+  MANUAL
+  PMS_INVOICE_PAYMENT
+  POS_PAYMENT
+  EXPENSE
+  CREDIT_NOTE
+}
+
+// One posted accounting transaction. Every entry must balance (enforced in
+// postJournalEntry(), never at the DB layer) and, once written, is treated
+// as immutable — corrections are made with a new offsetting entry, never an
+// update, mirroring the StockLedgerEntry audit-trail pattern from Phase 6.
+model JournalEntry {
+  id             String            @id @default(cuid())
+  organizationId String
+  entryDate      DateTime
+  description    String
+  sourceType     JournalSourceType
+  sourceId       String?
+  createdAt      DateTime          @default(now())
+
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  lines          JournalLine[]
+  invoicePayment InvoicePayment?
+  expense        Expense?
+  creditNote     CreditNote?
+
+  @@index([organizationId, entryDate])
+  @@index([sourceType, sourceId])
+  @@map("journal_entries")
+}
+
+model JournalLine {
+  id        String  @id @default(cuid())
+  entryId   String
+  accountId String
+  debit     Decimal @default(0) @db.Decimal(12, 2)
+  credit    Decimal @default(0) @db.Decimal(12, 2)
+
+  entry   JournalEntry   @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  account ChartOfAccount @relation(fields: [accountId], references: [id])
+
+  @@index([entryId])
+  @@index([accountId])
+  @@map("journal_lines")
+}
+
+enum FinancePaymentMethod {
+  CASH
+  CARD
+  UPI
+  BANK_TRANSFER
+  OTHER
+}
+
+// A payment received against a PMS Invoice. Revenue is recognized at
+// payment time (not at invoice creation) — see recordInvoicePayment()'s
+// doc comment for the full rationale — so every InvoicePayment posts its
+// own JournalEntry.
+model InvoicePayment {
+  id             String               @id @default(cuid())
+  organizationId String
+  invoiceId      String
+  amount         Decimal              @db.Decimal(10, 2)
+  method         FinancePaymentMethod
+  paidAt         DateTime             @default(now())
+  journalEntryId String?              @unique
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invoice      Invoice       @relation(fields: [invoiceId], references: [id])
+  journalEntry JournalEntry? @relation(fields: [journalEntryId], references: [id])
+
+  @@index([organizationId])
+  @@index([invoiceId])
+  @@map("invoice_payments")
+}
+
+model BankAccount {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  bankName       String
+  accountNumber  String
+  openingBalance Decimal  @default(0) @db.Decimal(12, 2)
+  glAccountId    String
+  createdAt      DateTime @default(now())
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  glAccount    ChartOfAccount @relation(fields: [glAccountId], references: [id])
+  expenses     Expense[]
+
+  @@index([organizationId])
+  @@map("bank_accounts")
+}
+
+model TaxRate {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  ratePercent    Decimal  @db.Decimal(5, 2)
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  expenses     Expense[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("tax_rates")
+}
+
+model Expense {
+  id                String               @id @default(cuid())
+  organizationId    String
+  categoryAccountId String
+  supplierId        String?
+  description       String
+  amount            Decimal              @db.Decimal(10, 2)
+  taxRateId         String?
+  taxAmount         Decimal              @default(0) @db.Decimal(10, 2)
+  method            FinancePaymentMethod
+  bankAccountId     String?
+  expenseDate       DateTime
+  journalEntryId    String?              @unique
+  createdAt         DateTime             @default(now())
+
+  organization    Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  categoryAccount ChartOfAccount @relation(fields: [categoryAccountId], references: [id])
+  supplier        Supplier?      @relation(fields: [supplierId], references: [id])
+  taxRate         TaxRate?       @relation(fields: [taxRateId], references: [id])
+  bankAccount     BankAccount?   @relation(fields: [bankAccountId], references: [id])
+  journalEntry    JournalEntry?  @relation(fields: [journalEntryId], references: [id])
+
+  @@index([organizationId])
+  @@map("expenses")
+}
+
+// Exactly one of invoiceId/posOrderId is set — validated in
+// createCreditNote(), not at the schema level (Prisma has no XOR
+// constraint), since the business rule can change without a migration.
+model CreditNote {
+  id               String   @id @default(cuid())
+  organizationId   String
+  creditNoteNumber String
+  invoiceId        String?
+  posOrderId       String?
+  amount           Decimal  @db.Decimal(10, 2)
+  reason           String
+  createdAt        DateTime @default(now())
+  journalEntryId   String?  @unique
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invoice      Invoice?      @relation(fields: [invoiceId], references: [id])
+  posOrder     PosOrder?     @relation(fields: [posOrderId], references: [id])
+  journalEntry JournalEntry? @relation(fields: [journalEntryId], references: [id])
+
+  @@unique([organizationId, creditNoteNumber])
+  @@index([organizationId])
+  @@map("credit_notes")
 }

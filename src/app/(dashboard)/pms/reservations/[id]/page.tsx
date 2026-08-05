@@ -4,8 +4,10 @@ import Link from 'next/link';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { requireActiveOrganizationId } from '@/core/infrastructure/auth/session';
+import { getBankAccounts } from '@/features/finance/data/bank-accounts';
 import { getReservationById } from '@/features/pms/data/reservations';
 import { GuestFeedbackForm } from '@/features/pms/components/guest-feedback-form';
+import { RecordPaymentDialog } from '@/features/pms/components/record-payment-dialog';
 import { ReservationActions } from '@/features/pms/components/reservation-actions';
 import { ReservationStatusBadge } from '@/features/pms/components/reservation-status-badge';
 
@@ -16,11 +18,20 @@ export default async function ReservationDetailPage({
 }) {
   const { id } = await params;
   const organizationId = await requireActiveOrganizationId();
-  const reservation = await getReservationById(organizationId, id);
+  const [reservation, bankAccounts] = await Promise.all([
+    getReservationById(organizationId, id),
+    getBankAccounts(organizationId),
+  ]);
 
   if (!reservation) {
     notFound();
   }
+
+  const invoiceTotal = reservation.invoice ? Number(reservation.invoice.total) : 0;
+  const invoicePaid = reservation.invoice
+    ? reservation.invoice.payments.reduce((sum, p) => sum + Number(p.amount), 0)
+    : 0;
+  const invoiceBalance = Math.max(0, invoiceTotal - invoicePaid);
 
   return (
     <div className="grid max-w-2xl gap-6">
@@ -91,8 +102,35 @@ export default async function ReservationDetailPage({
             ))}
             <div className="mt-2 flex justify-between border-t pt-2 font-medium">
               <span>Total</span>
-              <span>${Number(reservation.invoice.total).toFixed(2)}</span>
+              <span>${invoiceTotal.toFixed(2)}</span>
             </div>
+
+            {reservation.invoice.payments.length > 0 && (
+              <div className="mt-2 grid gap-1 border-t pt-2">
+                <p className="text-muted-foreground">Payments</p>
+                {reservation.invoice.payments.map((payment) => (
+                  <div key={payment.id} className="flex justify-between text-xs">
+                    <span>
+                      {payment.method} · {new Date(payment.paidAt).toLocaleDateString()}
+                    </span>
+                    <span>${Number(payment.amount).toFixed(2)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {invoiceBalance > 0 && (
+              <div className="mt-2 flex items-center justify-between border-t pt-2">
+                <span>
+                  Balance due <span className="font-medium">${invoiceBalance.toFixed(2)}</span>
+                </span>
+                <RecordPaymentDialog
+                  invoiceId={reservation.invoice.id}
+                  balance={invoiceBalance}
+                  bankAccounts={bankAccounts}
+                />
+              </div>
+            )}
           </CardContent>
         </Card>
       )}

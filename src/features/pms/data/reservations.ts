@@ -30,7 +30,7 @@ export function getReservationById(organizationId: string, id: string) {
       guest: true,
       room: true,
       roomType: true,
-      invoice: { include: { lineItems: true } },
+      invoice: { include: { lineItems: true, payments: { orderBy: { paidAt: 'asc' } } } },
       feedback: true,
     },
   });
