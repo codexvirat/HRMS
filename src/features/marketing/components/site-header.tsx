@@ -43,6 +43,12 @@ export function SiteHeader() {
 
         <div className="hidden items-center gap-2 md:flex">
           <ThemeToggle />
+          <Link
+            href="/login"
+            className="text-muted-foreground hover:text-foreground px-3 text-sm font-medium transition-colors"
+          >
+            Sign in
+          </Link>
           <DemoBookingDialog trigger={<Button>Book a demo</Button>} />
         </div>
 
@@ -68,6 +74,13 @@ export function SiteHeader() {
               {link.label}
             </Link>
           ))}
+          <Link
+            href="/login"
+            className="text-muted-foreground hover:text-foreground py-2 text-sm font-medium"
+            onClick={() => setOpen(false)}
+          >
+            Sign in
+          </Link>
           <div className="mt-2 flex items-center gap-2">
             <ThemeToggle />
             <DemoBookingDialog trigger={<Button className="flex-1">Book a demo</Button>} />

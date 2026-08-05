@@ -1,6 +1,9 @@
-// Foundation schema — multi-tenant + RBAC scaffolding, plus each feature
-// module's tables added in that module's own phase.
-// Better Auth's Session/Account/Verification tables are added in the Authentication phase.
+// Foundation schema — multi-tenant scaffolding, plus each feature module's
+// tables added in that module's own phase.
+//
+// RBAC is Better Auth's organization access-control plugin (code-defined
+// roles/permissions — see src/core/infrastructure/auth/permissions.ts), not
+// DB-backed Role/Permission tables. Member.role stores just the role name.
 
 generator client {
   provider = "prisma-client"
@@ -20,9 +23,12 @@ model Organization {
   createdAt DateTime           @default(now())
   updatedAt DateTime           @updatedAt
 
-  memberships Membership[]
-  roles       Role[]
-  auditLogs   AuditLog[]
+  auditLogs AuditLog[]
+
+  logo        String?
+  metadata    String?
+  members     Member[]
+  invitations Invitation[]
 
   @@map("organizations")
 }
@@ -44,8 +50,14 @@ model User {
   createdAt     DateTime   @default(now())
   updatedAt     DateTime   @updatedAt
 
-  memberships Membership[]
-  auditLogs   AuditLog[]
+  auditLogs AuditLog[]
+
+  twoFactorEnabled Boolean?     @default(false)
+  sessions         Session[]
+  accounts         Account[]
+  members          Member[]
+  invitations      Invitation[]
+  twofactors       TwoFactor[]
 
   @@map("users")
 }
@@ -54,69 +66,6 @@ enum UserStatus {
   ACTIVE
   INVITED
   DISABLED
-}
-
-model Membership {
-  id             String           @id @default(cuid())
-  organizationId String
-  userId         String
-  roleId         String
-  status         MembershipStatus @default(ACTIVE)
-  createdAt      DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
-
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  role         Role         @relation(fields: [roleId], references: [id])
-
-  @@unique([organizationId, userId])
-  @@index([userId])
-  @@map("memberships")
-}
-
-enum MembershipStatus {
-  ACTIVE
-  INVITED
-  SUSPENDED
-}
-
-model Role {
-  id             String   @id @default(cuid())
-  organizationId String? // null = system-defined template role (e.g. "Owner", "Staff")
-  name           String
-  description    String?
-  isSystem       Boolean  @default(false)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
-
-  organization    Organization?    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  memberships     Membership[]
-  rolePermissions RolePermission[]
-
-  @@unique([organizationId, name])
-  @@map("roles")
-}
-
-model Permission {
-  id          String  @id @default(cuid())
-  key         String  @unique // e.g. "pms.reservations.create"
-  module      String // e.g. "pms", "pos", "inventory" — matches future feature modules
-  description String?
-
-  rolePermissions RolePermission[]
-
-  @@map("permissions")
-}
-
-model RolePermission {
-  roleId       String
-  permissionId String
-
-  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
-
-  @@id([roleId, permissionId])
-  @@map("role_permissions")
 }
 
 model AuditLog {
@@ -174,4 +123,101 @@ enum DemoBookingStatus {
   CONTACTED
   SCHEDULED
   CANCELLED
+}
+
+// --- Authentication (Phase 2), managed by Better Auth ---------------------
+
+model Session {
+  id                   String   @id
+  expiresAt            DateTime
+  token                String
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  ipAddress            String?
+  userAgent            String?
+  userId               String
+  user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  activeOrganizationId String?
+
+  @@unique([token])
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+model Member {
+  id             String       @id
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           String       @default("member")
+  createdAt      DateTime
+
+  @@index([organizationId])
+  @@index([userId])
+  @@map("member")
+}
+
+model Invitation {
+  id             String       @id
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  email          String
+  role           String?
+  status         String       @default("pending")
+  expiresAt      DateTime
+  createdAt      DateTime     @default(now())
+  inviterId      String
+  user           User         @relation(fields: [inviterId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([email])
+  @@map("invitation")
+}
+
+model TwoFactor {
+  id                      String    @id
+  secret                  String
+  backupCodes             String
+  userId                  String
+  user                    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  verified                Boolean?  @default(true)
+  failedVerificationCount Int?      @default(0)
+  lockedUntil             DateTime?
+
+  @@index([secret])
+  @@index([userId])
+  @@map("twoFactor")
 }

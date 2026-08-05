@@ -1,0 +1,73 @@
+import { betterAuth } from 'better-auth';
+import { prismaAdapter } from 'better-auth/adapters/prisma';
+import { nextCookies } from 'better-auth/next-js';
+import { magicLink } from 'better-auth/plugins/magic-link';
+import { organization } from 'better-auth/plugins/organization';
+import { twoFactor } from 'better-auth/plugins/two-factor';
+
+import { prisma } from '@/core/infrastructure/db/prisma';
+import { env } from '@/lib/env';
+
+import { ac, adminRole, managerRole, ownerRole, staffRole } from './permissions';
+
+export const auth = betterAuth({
+  database: prismaAdapter(prisma, { provider: 'postgresql' }),
+  secret: env.BETTER_AUTH_SECRET,
+  baseURL: env.BETTER_AUTH_URL,
+  emailAndPassword: {
+    enabled: true,
+    minPasswordLength: 8,
+    // Not gated on verification: blocking sign-in until a (currently
+    // console-logged, not really delivered) email is clicked would break
+    // the register -> create organization -> dashboard flow. Verification
+    // still happens (sendOnSignUp below) and the dashboard shows a reminder
+    // for unverified accounts.
+    requireEmailVerification: false,
+    // TODO(notifications phase): replace with real email delivery (Resend/SES/etc).
+    sendResetPassword: async ({ user, url }) => {
+      console.log(`[auth] Password reset link for ${user.email}: ${url}`);
+    },
+  },
+  emailVerification: {
+    // TODO(notifications phase): replace with real email delivery (Resend/SES/etc).
+    sendVerificationEmail: async ({ user, url }) => {
+      console.log(`[auth] Verification link for ${user.email}: ${url}`);
+    },
+    sendOnSignUp: true,
+    autoSignInAfterVerification: true,
+  },
+  plugins: [
+    organization({
+      ac,
+      roles: { owner: ownerRole, admin: adminRole, manager: managerRole, staff: staffRole },
+      creatorRole: 'owner',
+      schema: {
+        organization: {
+          additionalFields: {
+            status: {
+              type: 'string',
+              required: false,
+              input: false,
+              defaultValue: 'TRIAL',
+            },
+            settings: {
+              type: 'json',
+              required: false,
+              input: false,
+              defaultValue: {},
+            },
+          },
+        },
+      },
+    }),
+    twoFactor(),
+    magicLink({
+      // TODO(notifications phase): replace with real email delivery (Resend/SES/etc).
+      sendMagicLink: async ({ email, url }) => {
+        console.log(`[auth] Magic link for ${email}: ${url}`);
+      },
+    }),
+    // Must be last: lets server actions set auth cookies in Next.js App Router.
+    nextCookies(),
+  ],
+});

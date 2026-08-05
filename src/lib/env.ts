@@ -6,9 +6,9 @@ export const env = createEnv({
     DATABASE_URL: z.string().min(1),
     REDIS_URL: z.string().min(1),
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    BETTER_AUTH_SECRET: z.string().min(1),
+    BETTER_AUTH_URL: z.string().min(1),
     // Populated in later phases — validated loosely now so the build doesn't fail on missing values.
-    BETTER_AUTH_SECRET: z.string().optional(),
-    BETTER_AUTH_URL: z.string().optional(),
     S3_ENDPOINT: z.string().optional(),
     S3_REGION: z.string().optional(),
     S3_BUCKET: z.string().optional(),
