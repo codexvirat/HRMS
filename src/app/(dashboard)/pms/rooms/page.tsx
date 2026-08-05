@@ -8,7 +8,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { deleteRoom } from '@/features/pms/actions/room.action';
-import { DeleteButton } from '@/features/pms/components/delete-button';
+import { DeleteButton } from '@/components/shared/delete-button';
 import { RoomFormDialog } from '@/features/pms/components/room-form-dialog';
 import { RoomStatusBadge } from '@/features/pms/components/room-status-badge';
 import { getRoomTypeOptions, getRooms } from '@/features/pms/data/rooms';

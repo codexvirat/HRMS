@@ -1,4 +1,5 @@
 import { prisma } from '@/core/infrastructure/db/prisma';
+import { computeOrderTotals } from '@/features/pos/data/orders';
 
 export interface StaffMember {
   id: string;
@@ -28,9 +29,8 @@ export interface DashboardData {
   reservations: { id: string; guestName: string; checkIn: string; status: string }[];
   pendingPayments: { count: number; total: number };
   revenueSeries: { date: string; revenue: number }[];
-  // No backing data source yet — Restaurant POS (Phase 5) and Inventory ERP
-  // (Phase 6) will populate these. Kept as an honest empty state.
   restaurantOrders: { id: string; table: string; status: string; total: number }[];
+  // No backing data source yet — Inventory ERP (Phase 6) will populate this.
   inventoryAlerts: { id: string; item: string; quantity: number }[];
 }
 
@@ -52,6 +52,9 @@ export async function getDashboardData(organizationId: string): Promise<Dashboar
     allInvoices,
     unpaidInvoices,
     recentInvoices,
+    allPosPayments,
+    recentPosPayments,
+    openOrders,
   ] = await Promise.all([
     prisma.organization.findUniqueOrThrow({ where: { id: organizationId } }),
     prisma.member.findMany({
@@ -82,25 +85,46 @@ export async function getDashboardData(organizationId: string): Promise<Dashboar
       where: { organizationId, createdAt: { gte: sevenDaysAgo } },
       select: { total: true, createdAt: true },
     }),
+    prisma.posPayment.aggregate({ where: { organizationId }, _sum: { amount: true } }),
+    prisma.posPayment.findMany({
+      where: { organizationId, createdAt: { gte: sevenDaysAgo } },
+      select: { amount: true, createdAt: true },
+    }),
+    prisma.posOrder.findMany({
+      where: { organizationId, status: 'OPEN' },
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+      include: {
+        tables: { include: { table: { select: { name: true } } } },
+        items: true,
+        payments: true,
+      },
+    }),
   ]);
 
   const totalRooms = roomCounts.reduce((sum, r) => sum + r._count, 0);
   const countByStatus = (status: string) =>
     roomCounts.find((r) => r.status === status)?._count ?? 0;
 
-  const todaysSales = recentInvoices
+  const todaysPmsSales = recentInvoices
     .filter((inv) => startOfDay(inv.createdAt).getTime() === today.getTime())
     .reduce((sum, inv) => sum + Number(inv.total), 0);
+  const todaysPosSales = recentPosPayments
+    .filter((p) => startOfDay(p.createdAt).getTime() === today.getTime())
+    .reduce((sum, p) => sum + Number(p.amount), 0);
 
   const revenueByDay = Array.from({ length: 7 }, (_, i) => {
     const date = new Date(sevenDaysAgo);
     date.setDate(date.getDate() + i);
-    const dayTotal = recentInvoices
+    const pmsTotal = recentInvoices
       .filter((inv) => startOfDay(inv.createdAt).getTime() === date.getTime())
       .reduce((sum, inv) => sum + Number(inv.total), 0);
+    const posTotal = recentPosPayments
+      .filter((p) => startOfDay(p.createdAt).getTime() === date.getTime())
+      .reduce((sum, p) => sum + Number(p.amount), 0);
     return {
       date: date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-      revenue: dayTotal,
+      revenue: pmsTotal + posTotal,
     };
   });
   // An all-zero week isn't worth charting — the empty state reads better
@@ -124,8 +148,11 @@ export async function getDashboardData(organizationId: string): Promise<Dashboar
       userName: log.user?.name ?? null,
       createdAt: log.createdAt,
     })),
-    revenue: { total: Number(allInvoices._sum.total ?? 0), changePct: null },
-    todaysSales,
+    revenue: {
+      total: Number(allInvoices._sum.total ?? 0) + Number(allPosPayments._sum.amount ?? 0),
+      changePct: null,
+    },
+    todaysSales: todaysPmsSales + todaysPosSales,
     occupancy: { occupiedRooms: countByStatus('OCCUPIED'), totalRooms },
     roomStatus: {
       available: countByStatus('AVAILABLE'),
@@ -139,12 +166,19 @@ export async function getDashboardData(organizationId: string): Promise<Dashboar
       checkIn: new Date(r.checkInDate).toLocaleDateString(),
       status: r.status,
     })),
+    // PMS unpaid invoices only — an in-progress POS order isn't "pending
+    // payment" the way an issued, unpaid hotel invoice is.
     pendingPayments: {
       count: unpaidInvoices._count,
       total: Number(unpaidInvoices._sum.total ?? 0),
     },
     revenueSeries,
-    restaurantOrders: [],
+    restaurantOrders: openOrders.map((order) => ({
+      id: order.id,
+      table: order.tables.map((t) => t.table.name).join(', ') || order.type,
+      status: order.status,
+      total: computeOrderTotals(order).subtotal,
+    })),
     inventoryAlerts: [],
   };
 }

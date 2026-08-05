@@ -1,0 +1,116 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+
+import { requireActiveOrganizationId } from '@/core/infrastructure/auth/session';
+import { prisma } from '@/core/infrastructure/db/prisma';
+
+import { computeOrderTotals } from '../data/orders';
+import { checkoutAdjustmentsSchema, paymentSchema } from '../schemas/checkout.schema';
+import type { ActionResult } from './action-result';
+
+export async function applyCheckoutAdjustments(
+  orderId: string,
+  _prev: ActionResult | null,
+  formData: FormData,
+): Promise<ActionResult> {
+  const organizationId = await requireActiveOrganizationId();
+
+  const parsed = checkoutAdjustmentsSchema.safeParse({
+    discountAmount: formData.get('discountAmount') || 0,
+    tipAmount: formData.get('tipAmount') || 0,
+    taxAmount: formData.get('taxAmount') || 0,
+  });
+  if (!parsed.success) {
+    return { success: false, error: 'Please fix the errors below.' };
+  }
+
+  const order = await prisma.posOrder.findFirst({ where: { id: orderId, organizationId } });
+  if (!order || order.status !== 'OPEN') {
+    return { success: false, error: 'Order not found or already closed.' };
+  }
+
+  await prisma.posOrder.update({
+    where: { id: orderId },
+    data: {
+      discountAmount: parsed.data.discountAmount,
+      tipAmount: parsed.data.tipAmount,
+      taxAmount: parsed.data.taxAmount,
+    },
+  });
+
+  revalidatePath(`/pos/orders/${orderId}`);
+  return { success: true };
+}
+
+export async function recordPayment(
+  orderId: string,
+  _prev: ActionResult | null,
+  formData: FormData,
+): Promise<ActionResult> {
+  const organizationId = await requireActiveOrganizationId();
+
+  const parsed = paymentSchema.safeParse({
+    method: formData.get('method'),
+    amount: formData.get('amount'),
+  });
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: 'Please fix the errors below.',
+      fieldErrors: parsed.error.flatten().fieldErrors,
+    };
+  }
+
+  const order = await prisma.posOrder.findFirst({
+    where: { id: orderId, organizationId },
+    include: { items: true, payments: true, tables: true },
+  });
+  if (!order || order.status !== 'OPEN') {
+    return { success: false, error: 'Order not found or already closed.' };
+  }
+
+  const totals = computeOrderTotals(order);
+  if (parsed.data.amount > totals.balance + 0.01) {
+    return {
+      success: false,
+      error: `Amount exceeds the remaining balance of $${totals.balance.toFixed(2)}.`,
+      fieldErrors: { amount: ['Exceeds remaining balance.'] },
+    };
+  }
+
+  const willBeFullyPaid = totals.balance - parsed.data.amount <= 0.01;
+
+  await prisma.$transaction([
+    prisma.posPayment.create({
+      data: {
+        organizationId,
+        orderId,
+        method: parsed.data.method,
+        amount: parsed.data.amount,
+      },
+    }),
+    ...(willBeFullyPaid
+      ? [
+          prisma.posOrder.update({
+            where: { id: orderId },
+            data: { status: 'PAID' as const, closedAt: new Date() },
+          }),
+          ...(order.tables.length > 0
+            ? [
+                prisma.posTable.updateMany({
+                  where: { id: { in: order.tables.map((t) => t.tableId) } },
+                  data: { status: 'AVAILABLE' as const },
+                }),
+              ]
+            : []),
+        ]
+      : []),
+  ]);
+
+  revalidatePath(`/pos/orders/${orderId}`);
+  revalidatePath('/pos/orders');
+  revalidatePath('/pos/tables');
+  revalidatePath('/dashboard');
+  return { success: true };
+}

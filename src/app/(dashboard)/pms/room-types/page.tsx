@@ -9,7 +9,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { deleteRoomType } from '@/features/pms/actions/room-type.action';
-import { DeleteButton } from '@/features/pms/components/delete-button';
+import { DeleteButton } from '@/components/shared/delete-button';
 import { RoomTypeFormDialog } from '@/features/pms/components/room-type-form-dialog';
 import { getRoomTypes } from '@/features/pms/data/rooms';
 

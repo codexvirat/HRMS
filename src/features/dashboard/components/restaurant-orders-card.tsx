@@ -22,8 +22,8 @@ export function RestaurantOrdersCard({ orders }: { orders: DashboardData['restau
           <ul className="grid gap-3">
             {orders.map((order) => (
               <li key={order.id} className="flex items-center justify-between text-sm">
-                <span>Table {order.table}</span>
-                <span className="text-muted-foreground">{order.status}</span>
+                <span>{order.table}</span>
+                <span className="text-muted-foreground">${order.total.toFixed(2)}</span>
               </li>
             ))}
           </ul>

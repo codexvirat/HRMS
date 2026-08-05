@@ -8,7 +8,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { deleteRateOverride } from '@/features/pms/actions/rate-override.action';
-import { DeleteButton } from '@/features/pms/components/delete-button';
+import { DeleteButton } from '@/components/shared/delete-button';
 import { RateOverrideFormDialog } from '@/features/pms/components/rate-override-form-dialog';
 import { getRateOverrides } from '@/features/pms/data/rate-overrides';
 import { getRoomTypeOptions } from '@/features/pms/data/rooms';

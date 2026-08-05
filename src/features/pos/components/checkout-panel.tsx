@@ -1,0 +1,186 @@
+'use client';
+
+import { useActionState, useTransition } from 'react';
+import { toast } from 'sonner';
+
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+
+import { cancelOrder } from '../actions/order.action';
+import { applyCheckoutAdjustments, recordPayment } from '../actions/checkout.action';
+import type { ActionResult } from '../actions/action-result';
+import type { OrderTotals } from '../data/orders';
+
+const initialState: ActionResult | null = null;
+
+export function CheckoutPanel({
+  orderId,
+  totals,
+  discountAmount,
+  tipAmount,
+  taxAmount,
+}: {
+  orderId: string;
+  totals: OrderTotals;
+  discountAmount: number;
+  tipAmount: number;
+  taxAmount: number;
+}) {
+  const adjustAction = applyCheckoutAdjustments.bind(null, orderId);
+  const [adjustState, adjustFormAction, adjustPending] = useActionState(adjustAction, initialState);
+
+  const paymentAction = recordPayment.bind(null, orderId);
+  const [paymentState, paymentFormAction, paymentPending] = useActionState(
+    paymentAction,
+    initialState,
+  );
+
+  const [cancelPending, startCancelTransition] = useTransition();
+
+  function handleCancel() {
+    if (!window.confirm('Cancel this order?')) return;
+    startCancelTransition(async () => {
+      const result = await cancelOrder(orderId);
+      if (!result.success) {
+        toast.error(result.error ?? 'Something went wrong.');
+      }
+    });
+  }
+
+  return (
+    <div className="grid gap-6">
+      <div className="grid gap-2 text-sm">
+        <div className="flex justify-between">
+          <span className="text-muted-foreground">Subtotal</span>
+          <span>${totals.subtotal.toFixed(2)}</span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-muted-foreground">Discount</span>
+          <span>-${totals.discountAmount.toFixed(2)}</span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-muted-foreground">Tip</span>
+          <span>${totals.tipAmount.toFixed(2)}</span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-muted-foreground">Tax</span>
+          <span>${totals.taxAmount.toFixed(2)}</span>
+        </div>
+        <div className="flex justify-between border-t pt-2 font-medium">
+          <span>Total</span>
+          <span>${totals.total.toFixed(2)}</span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-muted-foreground">Paid</span>
+          <span>${totals.paid.toFixed(2)}</span>
+        </div>
+        <div className="flex justify-between font-medium">
+          <span>Balance</span>
+          <span>${totals.balance.toFixed(2)}</span>
+        </div>
+      </div>
+
+      <form action={adjustFormAction} className="grid gap-3">
+        <p className="text-sm font-medium">Adjustments</p>
+        <div className="grid grid-cols-3 gap-3">
+          <div className="grid gap-1.5">
+            <Label htmlFor="discountAmount">Discount</Label>
+            <Input
+              // Remounts when the persisted value changes, so the
+              // uncontrolled defaultValue doesn't go stale after a save.
+              key={`discount-${discountAmount}`}
+              id="discountAmount"
+              name="discountAmount"
+              type="number"
+              step="0.01"
+              min="0"
+              defaultValue={discountAmount}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="tipAmount">Tip</Label>
+            <Input
+              key={`tip-${tipAmount}`}
+              id="tipAmount"
+              name="tipAmount"
+              type="number"
+              step="0.01"
+              min="0"
+              defaultValue={tipAmount}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="taxAmount">Tax</Label>
+            <Input
+              key={`tax-${taxAmount}`}
+              id="taxAmount"
+              name="taxAmount"
+              type="number"
+              step="0.01"
+              min="0"
+              defaultValue={taxAmount}
+            />
+          </div>
+        </div>
+        {adjustState?.error && <p className="text-destructive text-sm">{adjustState.error}</p>}
+        <Button type="submit" variant="outline" disabled={adjustPending} className="w-fit">
+          {adjustPending ? 'Saving...' : 'Update totals'}
+        </Button>
+      </form>
+
+      <form action={paymentFormAction} className="grid gap-3">
+        <p className="text-sm font-medium">Record payment (split bill supported)</p>
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="grid gap-1.5">
+            <Label htmlFor="method">Method</Label>
+            <Select name="method" defaultValue="CASH">
+              <SelectTrigger id="method" className="w-32">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="CASH">Cash</SelectItem>
+                <SelectItem value="CARD">Card</SelectItem>
+                <SelectItem value="UPI">UPI</SelectItem>
+                <SelectItem value="OTHER">Other</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="amount">Amount</Label>
+            <Input
+              // Remounts when the balance changes (e.g. after "Update
+              // totals") so the uncontrolled defaultValue below reflects
+              // the new balance instead of staying stuck at the stale one.
+              key={totals.balance}
+              id="amount"
+              name="amount"
+              type="number"
+              step="0.01"
+              min="0"
+              defaultValue={totals.balance > 0 ? totals.balance.toFixed(2) : undefined}
+            />
+          </div>
+          <Button type="submit" disabled={paymentPending || totals.balance <= 0}>
+            {paymentPending ? 'Recording...' : 'Record payment'}
+          </Button>
+        </div>
+        {paymentState?.fieldErrors?.amount && (
+          <p className="text-destructive text-sm">{paymentState.fieldErrors.amount[0]}</p>
+        )}
+        {paymentState?.error && <p className="text-destructive text-sm">{paymentState.error}</p>}
+      </form>
+
+      <Button variant="ghost" onClick={handleCancel} disabled={cancelPending} className="w-fit">
+        Cancel order
+      </Button>
+    </div>
+  );
+}

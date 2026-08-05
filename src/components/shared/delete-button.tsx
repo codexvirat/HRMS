@@ -5,14 +5,12 @@ import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 
-import type { ActionResult } from '../actions/action-result';
-
 export function DeleteButton({
   action,
   confirmMessage,
   label = 'Delete',
 }: {
-  action: () => Promise<ActionResult>;
+  action: () => Promise<{ success: boolean; error?: string }>;
   confirmMessage: string;
   label?: string;
 }) {
