@@ -1,4 +1,5 @@
 import { prisma } from '@/core/infrastructure/db/prisma';
+import { getLowStockItems } from '@/features/inventory/data/stock-levels';
 import { computeOrderTotals } from '@/features/pos/data/orders';
 
 export interface StaffMember {
@@ -30,7 +31,6 @@ export interface DashboardData {
   pendingPayments: { count: number; total: number };
   revenueSeries: { date: string; revenue: number }[];
   restaurantOrders: { id: string; table: string; status: string; total: number }[];
-  // No backing data source yet — Inventory ERP (Phase 6) will populate this.
   inventoryAlerts: { id: string; item: string; quantity: number }[];
 }
 
@@ -55,6 +55,7 @@ export async function getDashboardData(organizationId: string): Promise<Dashboar
     allPosPayments,
     recentPosPayments,
     openOrders,
+    lowStockItems,
   ] = await Promise.all([
     prisma.organization.findUniqueOrThrow({ where: { id: organizationId } }),
     prisma.member.findMany({
@@ -100,6 +101,7 @@ export async function getDashboardData(organizationId: string): Promise<Dashboar
         payments: true,
       },
     }),
+    getLowStockItems(organizationId),
   ]);
 
   const totalRooms = roomCounts.reduce((sum, r) => sum + r._count, 0);
@@ -179,6 +181,8 @@ export async function getDashboardData(organizationId: string): Promise<Dashboar
       status: order.status,
       total: computeOrderTotals(order).subtotal,
     })),
-    inventoryAlerts: [],
+    inventoryAlerts: lowStockItems
+      .slice(0, 5)
+      .map((item) => ({ id: item.id, item: item.name, quantity: item.totalQuantity })),
   };
 }

@@ -23,7 +23,7 @@ export const navModules: NavModule[] = [
   { label: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
   { label: 'Hotel PMS', href: '/pms', icon: BedDouble },
   { label: 'Restaurant POS', href: '/pos', icon: UtensilsCrossed },
-  { label: 'Inventory ERP', href: '/inventory', icon: Package, soon: true },
+  { label: 'Inventory ERP', href: '/inventory', icon: Package },
   { label: 'Finance', href: '/finance', icon: Wallet, soon: true },
   { label: 'CRM', href: '/crm', icon: Users, soon: true },
   { label: 'Reports', href: '/reports', icon: BarChart3, soon: true },

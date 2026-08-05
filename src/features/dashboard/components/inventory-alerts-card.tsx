@@ -16,7 +16,7 @@ export function InventoryAlertsCard({ alerts }: { alerts: DashboardData['invento
           <EmptyState
             icon={PackageSearch}
             title="No alerts"
-            description="Low-stock alerts appear here once Inventory ERP is set up."
+            description="Nothing is below its reorder level right now."
           />
         ) : (
           <ul className="grid gap-3">
