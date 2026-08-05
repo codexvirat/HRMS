@@ -65,6 +65,13 @@ model Organization {
   expenses        Expense[]
   creditNotes     CreditNote[]
 
+  customers         Customer[]
+  membershipTiers   MembershipTier[]
+  coupons           Coupon[]
+  couponRedemptions CouponRedemption[]
+  campaigns         Campaign[]
+  notificationLogs  NotificationLog[]
+
   @@map("organizations")
 }
 
@@ -586,11 +593,12 @@ model PosOrder {
   createdAt       DateTime       @default(now())
   closedAt        DateTime?
 
-  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  tables       PosOrderTable[]
-  items        PosOrderItem[]
-  payments     PosPayment[]
-  creditNotes  CreditNote[]
+  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  tables           PosOrderTable[]
+  items            PosOrderItem[]
+  payments         PosPayment[]
+  couponRedemption CouponRedemption?
+  creditNotes      CreditNote[]
 
   @@index([organizationId])
   @@map("pos_orders")
@@ -1155,4 +1163,182 @@ model CreditNote {
   @@unique([organizationId, creditNoteNumber])
   @@index([organizationId])
   @@map("credit_notes")
+}
+
+// ---------------------------------------------------------------------
+// Phase 8: CRM
+//
+// Customer is a NEW, org-wide contact record — deliberately separate from
+// Guest (PMS-only, Phase 4). Guest.loyaltyPoints keeps working exactly as
+// it did before this phase (checkOutReservation still writes it directly);
+// Customer is fed alongside it by a best-effort hook so CRM gets a single
+// cross-module (PMS + POS) view of a person keyed by phone number, without
+// touching the already-tested Guest/Reservation behavior. See
+// upsertCustomerFromContact()'s doc comment in
+// src/features/crm/actions/customer.action.ts for the full reasoning.
+// ---------------------------------------------------------------------
+
+model Customer {
+  id               String    @id @default(cuid())
+  organizationId   String
+  phone            String
+  name             String?
+  email            String?
+  dateOfBirth      DateTime? @db.Date
+  anniversaryDate  DateTime? @db.Date
+  loyaltyPoints    Int       @default(0)
+  totalSpend       Decimal   @default(0) @db.Decimal(12, 2)
+  visitCount       Int       @default(0)
+  membershipTierId String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  membershipTier    MembershipTier?    @relation(fields: [membershipTierId], references: [id])
+  couponRedemptions CouponRedemption[]
+  notificationLogs  NotificationLog[]
+
+  @@unique([organizationId, phone])
+  @@index([organizationId])
+  @@map("customers")
+}
+
+model MembershipTier {
+  id              String   @id @default(cuid())
+  organizationId  String
+  name            String
+  minPoints       Int
+  discountPercent Decimal  @default(0) @db.Decimal(5, 2)
+  sortOrder       Int
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customers    Customer[]
+  campaigns    Campaign[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("membership_tiers")
+}
+
+enum CouponDiscountType {
+  PERCENT
+  FIXED
+}
+
+model Coupon {
+  id             String             @id @default(cuid())
+  organizationId String
+  code           String
+  discountType   CouponDiscountType
+  discountValue  Decimal            @db.Decimal(10, 2)
+  maxUses        Int?
+  usedCount      Int                @default(0)
+  validFrom      DateTime?
+  validTo        DateTime?
+  isActive       Boolean            @default(true)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  redemptions  CouponRedemption[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId])
+  @@map("coupons")
+}
+
+// Redemption is scoped to POS orders only for this phase — PMS invoices
+// don't yet have a discount line to feed the way PosOrder.discountAmount
+// does, and wiring that up would mean changing Invoice/InvoicePayment math
+// that Phase 4/7 already ship and test. Skipped deliberately; posOrderId is
+// unique so a coupon can never be redeemed twice against the same order.
+model CouponRedemption {
+  id               String   @id @default(cuid())
+  organizationId   String
+  couponId         String
+  customerId       String?
+  posOrderId       String?  @unique
+  amountDiscounted Decimal  @db.Decimal(10, 2)
+  redeemedAt       DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  coupon       Coupon       @relation(fields: [couponId], references: [id])
+  customer     Customer?    @relation(fields: [customerId], references: [id])
+  posOrder     PosOrder?    @relation(fields: [posOrderId], references: [id])
+
+  @@index([organizationId])
+  @@index([couponId])
+  @@map("coupon_redemptions")
+}
+
+enum CampaignChannel {
+  SMS
+  WHATSAPP
+  EMAIL
+}
+
+enum CampaignStatus {
+  DRAFT
+  SENT
+}
+
+enum CampaignAudience {
+  ALL
+  BIRTHDAY_THIS_MONTH
+  ANNIVERSARY_THIS_MONTH
+  TIER
+}
+
+model Campaign {
+  id             String           @id @default(cuid())
+  organizationId String
+  name           String
+  channel        CampaignChannel
+  message        String
+  audience       CampaignAudience
+  audienceTierId String?
+  status         CampaignStatus   @default(DRAFT)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  sentAt         DateTime?
+
+  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  audienceTier     MembershipTier?   @relation(fields: [audienceTierId], references: [id])
+  notificationLogs NotificationLog[]
+
+  @@index([organizationId])
+  @@map("campaigns")
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+// Audit trail of every dispatch attempt, one row per recipient per send.
+// status is always SENT under the current SimulatedNotificationProvider
+// (see src/features/crm/infrastructure/notification-provider.ts) — QUEUED
+// and FAILED exist for when a real SMS/WhatsApp/Email provider is wired in
+// and dispatch can genuinely be pending or fail.
+model NotificationLog {
+  id             String             @id @default(cuid())
+  organizationId String
+  campaignId     String?
+  customerId     String?
+  channel        CampaignChannel
+  recipient      String
+  message        String
+  status         NotificationStatus
+  createdAt      DateTime           @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campaign     Campaign?    @relation(fields: [campaignId], references: [id])
+  customer     Customer?    @relation(fields: [customerId], references: [id])
+
+  @@index([organizationId])
+  @@index([campaignId])
+  @@map("notification_logs")
 }

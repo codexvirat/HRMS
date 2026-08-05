@@ -14,12 +14,15 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 
+import { redeemCoupon, type RedeemCouponResult } from '@/features/crm/actions/coupon.action';
+
 import { cancelOrder } from '../actions/order.action';
 import { applyCheckoutAdjustments, recordPayment } from '../actions/checkout.action';
 import type { ActionResult } from '../actions/action-result';
 import type { OrderTotals } from '../data/orders';
 
 const initialState: ActionResult | null = null;
+const couponInitialState: RedeemCouponResult | null = null;
 
 export function CheckoutPanel({
   orderId,
@@ -34,6 +37,12 @@ export function CheckoutPanel({
   tipAmount: number;
   taxAmount: number;
 }) {
+  const couponAction = redeemCoupon.bind(null, orderId);
+  const [couponState, couponFormAction, couponPending] = useActionState(
+    couponAction,
+    couponInitialState,
+  );
+
   const adjustAction = applyCheckoutAdjustments.bind(null, orderId);
   const [adjustState, adjustFormAction, adjustPending] = useActionState(adjustAction, initialState);
 
@@ -87,6 +96,30 @@ export function CheckoutPanel({
           <span>${totals.balance.toFixed(2)}</span>
         </div>
       </div>
+
+      <form action={couponFormAction} className="grid gap-2">
+        <p className="text-sm font-medium">Coupon code</p>
+        <div className="flex items-end gap-3">
+          <div className="grid flex-1 gap-1.5">
+            <Label htmlFor="couponCode" className="sr-only">
+              Coupon code
+            </Label>
+            <Input id="couponCode" name="code" placeholder="WELCOME10" />
+          </div>
+          <Button type="submit" variant="outline" disabled={couponPending}>
+            {couponPending ? 'Applying...' : 'Apply'}
+          </Button>
+        </div>
+        {/* Setting a coupon replaces whatever discount is in the Adjustments
+            field below, rather than adding to it — see redeemCoupon's doc
+            comment in crm/actions/coupon.action.ts for the reasoning. */}
+        {couponState?.error && <p className="text-destructive text-sm">{couponState.error}</p>}
+        {couponState?.success && couponState.discountAmount !== undefined && (
+          <p className="text-sm text-emerald-600 dark:text-emerald-400">
+            Coupon applied: -${couponState.discountAmount.toFixed(2)}
+          </p>
+        )}
+      </form>
 
       <form action={adjustFormAction} className="grid gap-3">
         <p className="text-sm font-medium">Adjustments</p>

@@ -25,7 +25,7 @@ export const navModules: NavModule[] = [
   { label: 'Restaurant POS', href: '/pos', icon: UtensilsCrossed },
   { label: 'Inventory ERP', href: '/inventory', icon: Package },
   { label: 'Finance', href: '/finance', icon: Wallet },
-  { label: 'CRM', href: '/crm', icon: Users, soon: true },
+  { label: 'CRM', href: '/crm', icon: Users },
   { label: 'Reports', href: '/reports', icon: BarChart3, soon: true },
   { label: 'Admin', href: '/admin', icon: ShieldCheck, soon: true },
   { label: 'Integrations', href: '/integrations', icon: Plug, soon: true },

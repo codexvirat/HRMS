@@ -5,6 +5,8 @@ import { revalidatePath } from 'next/cache';
 import { requireActiveOrganizationId } from '@/core/infrastructure/auth/session';
 import { prisma } from '@/core/infrastructure/db/prisma';
 
+import { upsertCustomerFromContact } from '@/features/crm/actions/customer-sync.action';
+
 import { getAvailableRooms } from '../data/reservations';
 import { computeStayTotal } from '../data/pricing';
 import { reservationSchema } from '../schemas/reservation.schema';
@@ -127,6 +129,7 @@ export async function checkOutReservation(reservationId: string): Promise<Action
 
   const reservation = await prisma.reservation.findFirst({
     where: { id: reservationId, organizationId },
+    include: { guest: true },
   });
   if (!reservation) {
     return { success: false, error: 'Reservation not found.' };
@@ -182,6 +185,25 @@ export async function checkOutReservation(reservationId: string): Promise<Action
       },
     }),
   ]);
+
+  // Best-effort: feeds the CRM Customer record (org-wide, phone-keyed)
+  // alongside the Guest.loyaltyPoints increment above. This is a
+  // deliberate judgment call, not an oversight — see
+  // upsertCustomerFromContact's doc comment in
+  // src/features/crm/actions/customer-sync.action.ts for the full
+  // reasoning. Reuses `loyaltyPointsEarned` (the exact number just written
+  // to Guest) rather than recomputing it, so CRM and PMS never disagree on
+  // how many points a single checkout earned. Only fires when the guest has
+  // a phone on file, since Customer is keyed by phone.
+  if (reservation.guest.phone) {
+    await upsertCustomerFromContact(organizationId, {
+      phone: reservation.guest.phone,
+      name: reservation.guest.name,
+      email: reservation.guest.email,
+      spendDelta: total,
+      pointsDelta: loyaltyPointsEarned,
+    });
+  }
 
   revalidatePath(`/pms/reservations/${reservationId}`);
   revalidatePath('/pms/reservations');

@@ -6,6 +6,8 @@ import { requireActiveOrganizationId } from '@/core/infrastructure/auth/session'
 import { prisma } from '@/core/infrastructure/db/prisma';
 import { consumeForOrder } from '@/features/inventory/actions/consumption.action';
 import { postPosSaleJournalEntry } from '@/features/finance/actions/pos-sale.action';
+import { upsertCustomerFromContact } from '@/features/crm/actions/customer-sync.action';
+import { computePosLoyaltyPoints } from '@/features/crm/data/loyalty-points';
 
 import { computeOrderTotals } from '../data/orders';
 import { checkoutAdjustmentsSchema, paymentSchema } from '../schemas/checkout.schema';
@@ -117,6 +119,20 @@ export async function recordPayment(
     // Best-effort: ledger posting never blocks a completed sale either
     // (see postPosSaleJournalEntry's doc comment).
     await postPosSaleJournalEntry(orderId, organizationId);
+    // Best-effort: feeds the CRM Customer record (org-wide, phone-keyed) so
+    // a restaurant visit counts toward loyalty/spend history the same way
+    // a PMS checkout does — see upsertCustomerFromContact's doc comment for
+    // why this exists alongside, rather than instead of, PMS's
+    // Guest.loyaltyPoints. Only fires when the order actually captured a
+    // phone number; walk-in orders with no contact info stay untracked.
+    if (order.customerPhone) {
+      await upsertCustomerFromContact(organizationId, {
+        phone: order.customerPhone,
+        name: order.customerName,
+        spendDelta: totals.total,
+        pointsDelta: computePosLoyaltyPoints(totals.total),
+      });
+    }
   }
 
   revalidatePath(`/pos/orders/${orderId}`);
