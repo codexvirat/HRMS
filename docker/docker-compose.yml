@@ -1,0 +1,38 @@
+# Postgres is mapped to host port 5433 (not the default 5432) to avoid clashing
+# with other local Postgres instances/containers on this machine.
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: hrms_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: hrms
+      POSTGRES_PASSWORD: hrms
+      POSTGRES_DB: hrms_dev
+    ports:
+      - '5433:5432'
+    volumes:
+      - hrms_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U hrms -d hrms_dev']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: hrms_redis
+    restart: unless-stopped
+    ports:
+      - '6379:6379'
+    volumes:
+      - hrms_redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  hrms_postgres_data:
+  hrms_redis_data:
