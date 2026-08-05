@@ -30,6 +30,16 @@ model Organization {
   members     Member[]
   invitations Invitation[]
 
+  roomTypes          RoomType[]
+  rooms              Room[]
+  guests             Guest[]
+  reservations       Reservation[]
+  invoices           Invoice[]
+  housekeepingTasks  HousekeepingTask[]
+  maintenanceTickets MaintenanceTicket[]
+  guestFeedback      GuestFeedback[]
+  rateOverrides      RateOverride[]
+
   @@map("organizations")
 }
 
@@ -220,4 +230,244 @@ model TwoFactor {
   @@index([secret])
   @@index([userId])
   @@map("twoFactor")
+}
+
+// --- Hotel PMS (Phase 4) ---------------------------------------------------
+
+model RoomType {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  description    String?
+  baseRate       Decimal  @db.Decimal(10, 2)
+  capacity       Int
+  amenities      String[] @default([])
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  rooms         Room[]
+  reservations  Reservation[]
+  rateOverrides RateOverride[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("room_types")
+}
+
+enum RoomStatus {
+  AVAILABLE
+  OCCUPIED
+  CLEANING
+  MAINTENANCE
+  OUT_OF_ORDER
+}
+
+model Room {
+  id             String     @id @default(cuid())
+  organizationId String
+  roomTypeId     String
+  number         String
+  floor          String?
+  status         RoomStatus @default(AVAILABLE)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  roomType           RoomType            @relation(fields: [roomTypeId], references: [id])
+  reservations       Reservation[]
+  housekeepingTasks  HousekeepingTask[]
+  maintenanceTickets MaintenanceTicket[]
+
+  @@unique([organizationId, number])
+  @@index([organizationId])
+  @@map("rooms")
+}
+
+model Guest {
+  id              String   @id @default(cuid())
+  organizationId  String
+  name            String
+  email           String?
+  phone           String?
+  idProofType     String?
+  idProofNumber   String?
+  loyaltyPoints   Int      @default(0)
+  blacklisted     Boolean  @default(false)
+  blacklistReason String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  reservations Reservation[]
+  feedback     GuestFeedback[]
+
+  @@index([organizationId])
+  @@map("guests")
+}
+
+enum ReservationStatus {
+  CONFIRMED
+  CHECKED_IN
+  CHECKED_OUT
+  CANCELLED
+  NO_SHOW
+}
+
+model Reservation {
+  id               String            @id @default(cuid())
+  organizationId   String
+  guestId          String
+  roomId           String?
+  roomTypeId       String
+  checkInDate      DateTime          @db.Date
+  checkOutDate     DateTime          @db.Date
+  actualCheckInAt  DateTime?
+  actualCheckOutAt DateTime?
+  status           ReservationStatus @default(CONFIRMED)
+  adults           Int               @default(1)
+  children         Int               @default(0)
+  rateSnapshot     Decimal           @db.Decimal(10, 2)
+  notes            String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  guest        Guest          @relation(fields: [guestId], references: [id])
+  room         Room?          @relation(fields: [roomId], references: [id])
+  roomType     RoomType       @relation(fields: [roomTypeId], references: [id])
+  invoice      Invoice?
+  feedback     GuestFeedback?
+
+  @@index([organizationId])
+  @@index([roomId, checkInDate, checkOutDate])
+  @@map("reservations")
+}
+
+enum InvoiceStatus {
+  UNPAID
+  PAID
+  CANCELLED
+}
+
+model Invoice {
+  id             String        @id @default(cuid())
+  organizationId String
+  reservationId  String        @unique
+  invoiceNumber  String
+  subtotal       Decimal       @db.Decimal(10, 2)
+  taxTotal       Decimal       @default(0) @db.Decimal(10, 2)
+  total          Decimal       @db.Decimal(10, 2)
+  status         InvoiceStatus @default(UNPAID)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  reservation  Reservation       @relation(fields: [reservationId], references: [id])
+  lineItems    InvoiceLineItem[]
+
+  @@unique([organizationId, invoiceNumber])
+  @@index([organizationId])
+  @@map("invoices")
+}
+
+model InvoiceLineItem {
+  id          String  @id @default(cuid())
+  invoiceId   String
+  description String
+  quantity    Int     @default(1)
+  unitPrice   Decimal @db.Decimal(10, 2)
+  amount      Decimal @db.Decimal(10, 2)
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@map("invoice_line_items")
+}
+
+enum HousekeepingStatus {
+  PENDING
+  IN_PROGRESS
+  DONE
+}
+
+model HousekeepingTask {
+  id             String             @id @default(cuid())
+  organizationId String
+  roomId         String
+  status         HousekeepingStatus @default(PENDING)
+  notes          String?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  room         Room         @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("housekeeping_tasks")
+}
+
+enum MaintenancePriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum MaintenanceStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+}
+
+model MaintenanceTicket {
+  id             String              @id @default(cuid())
+  organizationId String
+  roomId         String
+  title          String
+  description    String?
+  priority       MaintenancePriority @default(MEDIUM)
+  status         MaintenanceStatus   @default(OPEN)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  resolvedAt     DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  room         Room         @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("maintenance_tickets")
+}
+
+model GuestFeedback {
+  id             String   @id @default(cuid())
+  organizationId String
+  guestId        String
+  reservationId  String?  @unique
+  rating         Int
+  comment        String?
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  guest        Guest        @relation(fields: [guestId], references: [id], onDelete: Cascade)
+  reservation  Reservation? @relation(fields: [reservationId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId])
+  @@map("guest_feedback")
+}
+
+model RateOverride {
+  id             String   @id @default(cuid())
+  organizationId String
+  roomTypeId     String
+  date           DateTime @db.Date
+  rate           Decimal  @db.Decimal(10, 2)
+  reason         String?
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  roomType     RoomType     @relation(fields: [roomTypeId], references: [id], onDelete: Cascade)
+
+  @@unique([roomTypeId, date])
+  @@index([organizationId])
+  @@map("rate_overrides")
 }

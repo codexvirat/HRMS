@@ -1,0 +1,63 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+
+import { requireActiveOrganizationId } from '@/core/infrastructure/auth/session';
+import { prisma } from '@/core/infrastructure/db/prisma';
+
+import { rateOverrideSchema } from '../schemas/rate-override.schema';
+import type { ActionResult } from './action-result';
+
+export async function createRateOverride(
+  _prev: ActionResult | null,
+  formData: FormData,
+): Promise<ActionResult> {
+  const organizationId = await requireActiveOrganizationId();
+
+  const parsed = rateOverrideSchema.safeParse({
+    roomTypeId: formData.get('roomTypeId'),
+    date: formData.get('date'),
+    rate: formData.get('rate'),
+    reason: formData.get('reason'),
+  });
+
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: 'Please fix the errors below.',
+      fieldErrors: parsed.error.flatten().fieldErrors,
+    };
+  }
+
+  await prisma.rateOverride.upsert({
+    where: {
+      roomTypeId_date: { roomTypeId: parsed.data.roomTypeId, date: new Date(parsed.data.date) },
+    },
+    update: { rate: parsed.data.rate, reason: parsed.data.reason || null },
+    create: {
+      organizationId,
+      roomTypeId: parsed.data.roomTypeId,
+      date: new Date(parsed.data.date),
+      rate: parsed.data.rate,
+      reason: parsed.data.reason || null,
+    },
+  });
+
+  revalidatePath('/pms/rates');
+  return { success: true };
+}
+
+export async function deleteRateOverride(rateOverrideId: string): Promise<ActionResult> {
+  const organizationId = await requireActiveOrganizationId();
+
+  const override = await prisma.rateOverride.findFirst({
+    where: { id: rateOverrideId, organizationId },
+  });
+  if (!override) {
+    return { success: false, error: 'Rate override not found.' };
+  }
+
+  await prisma.rateOverride.delete({ where: { id: rateOverrideId } });
+  revalidatePath('/pms/rates');
+  return { success: true };
+}

@@ -37,7 +37,11 @@ export function AppSidebar() {
               {navModules.map((module) => (
                 <SidebarMenuItem key={module.href}>
                   <SidebarMenuButton
-                    isActive={pathname === module.href}
+                    isActive={
+                      module.href === '/dashboard'
+                        ? pathname === module.href
+                        : pathname.startsWith(module.href)
+                    }
                     disabled={module.soon}
                     tooltip={module.label}
                     render={
