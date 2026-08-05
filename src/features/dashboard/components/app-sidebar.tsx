@@ -1,5 +1,6 @@
 'use client';
 
+import { ShieldAlert } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
@@ -19,7 +20,7 @@ import { siteConfig } from '@/config/site';
 
 import { navModules } from '../data/nav-modules';
 
-export function AppSidebar() {
+export function AppSidebar({ isPlatformAdmin = false }: { isPlatformAdmin?: boolean }) {
   const pathname = usePathname();
 
   return (
@@ -65,6 +66,26 @@ export function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+
+        {isPlatformAdmin && (
+          <SidebarGroup>
+            <SidebarGroupLabel>Platform</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    isActive={pathname.startsWith('/admin/platform')}
+                    tooltip="Platform Admin"
+                    render={<Link href="/admin/platform" />}
+                  >
+                    <ShieldAlert />
+                    <span>Platform Admin</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        )}
       </SidebarContent>
     </Sidebar>
   );

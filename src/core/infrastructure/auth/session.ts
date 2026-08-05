@@ -40,3 +40,21 @@ export async function requireActiveOrganizationId(): Promise<string> {
 
   return membership.organizationId;
 }
+
+/**
+ * Gates the platform-wide super-admin console (src/features/platform-admin)
+ * — a completely separate privilege from any org-scoped Member.role, keyed
+ * off User.isPlatformAdmin instead. Nothing in the app can set this flag on
+ * itself: today the only way to make the first platform admin is a manual
+ * DB update (e.g. `UPDATE users SET "isPlatformAdmin" = true WHERE email =
+ * '...'`) or a one-off script, run directly against the database by
+ * whoever operates the platform. There is deliberately no self-service UI
+ * for granting it.
+ */
+export async function requirePlatformAdmin(): Promise<Session> {
+  const session = await requireSession();
+  if (!session.user.isPlatformAdmin) {
+    redirect('/dashboard');
+  }
+  return session;
+}

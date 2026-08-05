@@ -42,6 +42,20 @@ export const auth = betterAuth({
       },
     },
   },
+  user: {
+    additionalFields: {
+      // Platform-operator flag surfaced on session.user for
+      // requirePlatformAdmin() to check — never settable by the client
+      // (input: false), only ever flipped by a direct DB update. See that
+      // guard's doc comment in session.ts for the bootstrap story.
+      isPlatformAdmin: {
+        type: 'boolean',
+        required: false,
+        input: false,
+        defaultValue: false,
+      },
+    },
+  },
   emailAndPassword: {
     enabled: true,
     minPasswordLength: 8,
@@ -79,6 +93,14 @@ export const auth = betterAuth({
             userId: user.id,
           });
         },
+      },
+      // TODO(notifications phase): replace with real email delivery (Resend/SES/etc).
+      // Until then, the invite-member action (src/features/admin/actions/member.action.ts)
+      // surfaces this same link directly in the UI for the inviter to copy and share.
+      sendInvitationEmail: async ({ id, email, organization }) => {
+        console.log(
+          `[auth] Invitation for ${email} to join ${organization.name}: ${env.NEXT_PUBLIC_APP_URL}/accept-invitation?id=${id}`,
+        );
       },
       schema: {
         organization: {

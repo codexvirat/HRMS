@@ -48,7 +48,8 @@ export const adminRole = ac.newRole({
   finance: ['view', 'manage'],
   crm: ['view', 'manage'],
   reports: ['view'],
-  settings: [],
+  // Phase 10 (Admin): org Settings page is owner/admin-only, gated on this.
+  settings: ['manage'],
 });
 
 export const managerRole = ac.newRole({

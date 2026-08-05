@@ -72,6 +72,10 @@ model Organization {
   campaigns         Campaign[]
   notificationLogs  NotificationLog[]
 
+  apiKeys       ApiKey[]
+  notifications Notification[]
+  subscription  Subscription?
+
   @@map("organizations")
 }
 
@@ -83,23 +87,30 @@ enum OrganizationStatus {
 }
 
 model User {
-  id            String     @id @default(cuid())
-  email         String     @unique
-  name          String?
-  emailVerified Boolean    @default(false)
-  image         String?
-  status        UserStatus @default(ACTIVE)
-  createdAt     DateTime   @default(now())
-  updatedAt     DateTime   @updatedAt
+  id              String     @id @default(cuid())
+  email           String     @unique
+  name            String?
+  emailVerified   Boolean    @default(false)
+  image           String?
+  status          UserStatus @default(ACTIVE)
+  // Platform-operator flag — grants access to the platform-wide super-admin
+  // console (src/features/platform-admin), completely separate from any
+  // per-organization Member.role. Nothing in the app can set this to true
+  // for itself; see requirePlatformAdmin()'s doc comment in session.ts for
+  // how the first platform admin is bootstrapped.
+  isPlatformAdmin Boolean    @default(false)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
 
   auditLogs AuditLog[]
 
-  twoFactorEnabled Boolean?     @default(false)
+  twoFactorEnabled Boolean?       @default(false)
   sessions         Session[]
   accounts         Account[]
   members          Member[]
   invitations      Invitation[]
   twofactors       TwoFactor[]
+  notifications    Notification[]
 
   @@map("users")
 }
@@ -1341,4 +1352,107 @@ model NotificationLog {
   @@index([organizationId])
   @@index([campaignId])
   @@map("notification_logs")
+}
+
+// ---------------------------------------------------------------------
+// Phase 10: Admin
+//
+// Two distinct layers share this section:
+//  - Org-scoped admin (ApiKey, Notification) — same tenancy model as every
+//    other feature table above, gated by the existing organization
+//    membership guard (requireActiveOrganizationId).
+//  - Platform-wide super-admin (Plan, Subscription) — NOT organization-
+//    scoped, gated by User.isPlatformAdmin / requirePlatformAdmin(). These
+//    are the SaaS operator's own bookkeeping records, not a real billing
+//    integration (see src/features/platform-admin).
+//
+// Member/role management stays entirely on Better Auth's organization
+// plugin (Member.role, Invitation) per the header note at the top of this
+// file — nothing new is added here for permissions/roles themselves.
+// ---------------------------------------------------------------------
+
+model Plan {
+  id            String   @id @default(cuid())
+  name          String
+  slug          String   @unique
+  priceMonthly  Decimal  @db.Decimal(10, 2)
+  priceYearly   Decimal  @db.Decimal(10, 2)
+  maxUsers      Int?
+  maxProperties Int?
+  features      String[] @default([])
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  subscriptions Subscription[]
+
+  @@map("plans")
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+}
+
+// Internal record-keeping only — tracks which Plan/status an organization
+// is on for the platform admin's own bookkeeping. Not wired to a real
+// payment provider (Stripe/Razorpay integration is Phase 11 territory).
+model Subscription {
+  id               String             @id @default(cuid())
+  organizationId   String             @unique
+  planId           String
+  status           SubscriptionStatus @default(TRIALING)
+  currentPeriodEnd DateTime
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  plan         Plan         @relation(fields: [planId], references: [id])
+
+  @@index([planId])
+  @@map("subscriptions")
+}
+
+// The full plaintext key is shown to the user exactly once, at creation
+// time, and never persisted — only keyHash (sha256, see
+// src/features/admin/data/api-key-hash.ts) and a short keyPrefix (for the
+// user to visually recognize the key in the list) are stored.
+model ApiKey {
+  id             String    @id @default(cuid())
+  organizationId String
+  name           String
+  keyPrefix      String
+  keyHash        String    @unique
+  lastUsedAt     DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("api_keys")
+}
+
+// In-app notification center. userId null = visible to the whole
+// organization (e.g. a system-generated "N items low on stock" alert);
+// userId set = personal to that member.
+model Notification {
+  id             String   @id @default(cuid())
+  organizationId String
+  userId         String?
+  type           String
+  title          String
+  message        String
+  link           String?
+  isRead         Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@index([userId])
+  @@map("notifications")
 }

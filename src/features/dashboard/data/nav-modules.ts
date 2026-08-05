@@ -27,7 +27,7 @@ export const navModules: NavModule[] = [
   { label: 'Finance', href: '/finance', icon: Wallet },
   { label: 'CRM', href: '/crm', icon: Users },
   { label: 'Reports', href: '/reports', icon: BarChart3 },
-  { label: 'Admin', href: '/admin', icon: ShieldCheck, soon: true },
+  { label: 'Admin', href: '/admin', icon: ShieldCheck },
   { label: 'Integrations', href: '/integrations', icon: Plug, soon: true },
   { label: 'AI', href: '/ai', icon: Sparkles, soon: true },
 ];
