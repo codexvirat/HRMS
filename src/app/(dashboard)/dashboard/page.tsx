@@ -1,64 +1,75 @@
-import Link from 'next/link';
+import { redirect } from 'next/navigation';
 
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { prisma } from '@/core/infrastructure/db/prisma';
 import { requireSession } from '@/core/infrastructure/auth/session';
-import { EnableTwoFactorDialog } from '@/features/auth/components/enable-two-factor-dialog';
+import { AccountSetupCard } from '@/features/dashboard/components/account-setup-card';
+import { InventoryAlertsCard } from '@/features/dashboard/components/inventory-alerts-card';
+import { RecentActivityCard } from '@/features/dashboard/components/recent-activity-card';
+import { ReservationsCard } from '@/features/dashboard/components/reservations-card';
+import { RestaurantOrdersCard } from '@/features/dashboard/components/restaurant-orders-card';
+import { RevenueChartCard } from '@/features/dashboard/components/revenue-chart-card';
+import { RoomStatusCard } from '@/features/dashboard/components/room-status-card';
+import { StaffCard } from '@/features/dashboard/components/staff-card';
+import { StatCards } from '@/features/dashboard/components/stat-cards';
+import { getDashboardData } from '@/features/dashboard/data/get-dashboard-data';
 
-// Placeholder landing page for authenticated users — the real Management
-// Dashboard (revenue, occupancy, reservations, etc.) is built in Phase 3.
+async function resolveActiveOrganizationId(userId: string, sessionOrgId?: string | null) {
+  if (sessionOrgId) return sessionOrgId;
+
+  // Sessions created before an active org was set (or edge cases where the
+  // client hasn't called setActive yet) fall back to the user's first org.
+  const membership = await prisma.member.findFirst({
+    where: { userId },
+    orderBy: { createdAt: 'asc' },
+  });
+  return membership?.organizationId ?? null;
+}
+
 export default async function DashboardPage() {
   const session = await requireSession();
   const { user } = session;
 
+  const organizationId = await resolveActiveOrganizationId(
+    user.id,
+    (session.session as { activeOrganizationId?: string | null }).activeOrganizationId,
+  );
+
+  if (!organizationId) {
+    redirect('/register');
+  }
+
+  const data = await getDashboardData(organizationId);
+
   return (
-    <div className="mx-auto max-w-3xl px-6 py-12">
-      <h1 className="text-2xl font-semibold tracking-tight">Welcome, {user.name}</h1>
-      <p className="text-muted-foreground mt-1 text-sm">
-        This is a placeholder — the full Management Dashboard is built in Phase 3.
-      </p>
+    <div className="grid gap-6 p-6">
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Welcome, {user.name}</h1>
+        <p className="text-muted-foreground mt-1 text-sm">{data.organizationName}</p>
+      </div>
 
-      <div className="mt-8 grid gap-4 sm:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>Email verification</CardTitle>
-          </CardHeader>
-          <CardContent className="flex items-center justify-between">
-            {user.emailVerified ? (
-              <Badge>Verified</Badge>
-            ) : (
-              <>
-                <Badge variant="destructive">Not verified</Badge>
-                <Button variant="outline" size="sm" render={<Link href="/verify-email" />}>
-                  Verify now
-                </Button>
-              </>
-            )}
-          </CardContent>
-        </Card>
+      <AccountSetupCard
+        emailVerified={user.emailVerified}
+        twoFactorEnabled={Boolean(user.twoFactorEnabled)}
+      />
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Two-factor authentication</CardTitle>
-          </CardHeader>
-          <CardContent className="flex items-center justify-between">
-            {user.twoFactorEnabled ? (
-              <Badge>Enabled</Badge>
-            ) : (
-              <>
-                <Badge variant="secondary">Disabled</Badge>
-                <EnableTwoFactorDialog
-                  trigger={
-                    <Button variant="outline" size="sm">
-                      Enable
-                    </Button>
-                  }
-                />
-              </>
-            )}
-          </CardContent>
-        </Card>
+      <StatCards data={data} />
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div className="lg:col-span-2">
+          <RevenueChartCard series={data.revenueSeries} />
+        </div>
+        <RoomStatusCard roomStatus={data.roomStatus} />
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <ReservationsCard reservations={data.reservations} />
+        <RestaurantOrdersCard orders={data.restaurantOrders} />
+        <InventoryAlertsCard alerts={data.inventoryAlerts} />
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <StaffCard staff={data.staff} />
+        <RecentActivityCard activity={data.recentActivity} />
       </div>
     </div>
   );

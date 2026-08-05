@@ -8,12 +8,40 @@ import { twoFactor } from 'better-auth/plugins/two-factor';
 import { prisma } from '@/core/infrastructure/db/prisma';
 import { env } from '@/lib/env';
 
+import { logAudit } from './audit-log';
 import { ac, adminRole, managerRole, ownerRole, staffRole } from './permissions';
 
 export const auth = betterAuth({
   database: prismaAdapter(prisma, { provider: 'postgresql' }),
   secret: env.BETTER_AUTH_SECRET,
   baseURL: env.BETTER_AUTH_URL,
+  databaseHooks: {
+    user: {
+      create: {
+        after: async (user) => {
+          await logAudit({
+            action: 'user.registered',
+            entityType: 'User',
+            entityId: user.id,
+            userId: user.id,
+          });
+        },
+      },
+    },
+    session: {
+      create: {
+        after: async (session) => {
+          await logAudit({
+            action: 'user.signed_in',
+            entityType: 'User',
+            entityId: session.userId,
+            userId: session.userId,
+            organizationId: (session.activeOrganizationId as string | null | undefined) ?? null,
+          });
+        },
+      },
+    },
+  },
   emailAndPassword: {
     enabled: true,
     minPasswordLength: 8,
@@ -41,6 +69,17 @@ export const auth = betterAuth({
       ac,
       roles: { owner: ownerRole, admin: adminRole, manager: managerRole, staff: staffRole },
       creatorRole: 'owner',
+      organizationHooks: {
+        afterCreateOrganization: async ({ organization, user }) => {
+          await logAudit({
+            action: 'organization.created',
+            entityType: 'Organization',
+            entityId: organization.id,
+            organizationId: organization.id,
+            userId: user.id,
+          });
+        },
+      },
       schema: {
         organization: {
           additionalFields: {

@@ -22,7 +22,8 @@ test('register -> dashboard -> sign out -> login works end-to-end', async ({ pag
   await expect(page).toHaveURL(/\/dashboard/, { timeout: 10_000 });
   await expect(page.getByRole('heading', { name: 'Welcome, E2E User' })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByRole('button', { name: 'Account menu' }).click();
+  await page.getByRole('menuitem', { name: 'Sign out' }).click();
   await expect(page).toHaveURL(/\/login/, { timeout: 10_000 });
 
   await page.waitForLoadState('networkidle');

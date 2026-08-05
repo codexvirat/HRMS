@@ -29,12 +29,14 @@ export function OrganizationSwitcher() {
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger>
-        <Button variant="outline" className="justify-between">
-          {activeOrganization?.name ?? 'Select organization'}
-          <ChevronsUpDown className="text-muted-foreground" />
-        </Button>
-      </DropdownMenuTrigger>
+      <DropdownMenuTrigger
+        render={
+          <Button variant="outline" className="justify-between">
+            {activeOrganization?.name ?? 'Select organization'}
+            <ChevronsUpDown className="text-muted-foreground" />
+          </Button>
+        }
+      />
       <DropdownMenuContent align="start">
         {organizations.map((org) => (
           <DropdownMenuItem key={org.id} onClick={() => switchTo(org.id)}>
