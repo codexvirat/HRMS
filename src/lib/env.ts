@@ -24,6 +24,11 @@ export const env = createEnv({
     WHATSAPP_CLOUD_API_PHONE_NUMBER_ID: z.string().optional(),
     RESEND_API_KEY: z.string().optional(),
     RESEND_FROM_EMAIL: z.string().optional(),
+    // Phase 12 (AI) — see ai-provider.ts. Gates the real Anthropic-backed
+    // chatbot/report-narration provider; falls back to a template-based
+    // narration provider when unset (same adapter-with-fallback shape as
+    // the notification providers above).
+    ANTHROPIC_API_KEY: z.string().optional(),
   },
   client: {
     NEXT_PUBLIC_APP_URL: z.string().min(1),
@@ -48,6 +53,7 @@ export const env = createEnv({
     WHATSAPP_CLOUD_API_PHONE_NUMBER_ID: process.env.WHATSAPP_CLOUD_API_PHONE_NUMBER_ID,
     RESEND_API_KEY: process.env.RESEND_API_KEY,
     RESEND_FROM_EMAIL: process.env.RESEND_FROM_EMAIL,
+    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
     NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,
   },
 });

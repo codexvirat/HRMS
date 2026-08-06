@@ -29,5 +29,5 @@ export const navModules: NavModule[] = [
   { label: 'Reports', href: '/reports', icon: BarChart3 },
   { label: 'Admin', href: '/admin', icon: ShieldCheck },
   { label: 'Integrations', href: '/integrations', icon: Plug },
-  { label: 'AI', href: '/ai', icon: Sparkles, soon: true },
+  { label: 'AI', href: '/ai', icon: Sparkles },
 ];

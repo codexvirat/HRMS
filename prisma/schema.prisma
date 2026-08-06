@@ -82,6 +82,8 @@ model Organization {
   iotEventLogs         IotEventLog[]
   accountingExportLogs AccountingExportLog[]
 
+  aiChatMessages AiChatMessage[]
+
   @@map("organizations")
 }
 
@@ -117,6 +119,7 @@ model User {
   invitations      Invitation[]
   twofactors       TwoFactor[]
   notifications    Notification[]
+  aiChatMessages   AiChatMessage[]
 
   @@map("users")
 }
@@ -1623,4 +1626,37 @@ model AccountingExportLog {
 
   @@index([organizationId, createdAt])
   @@map("accounting_export_logs")
+}
+
+// ---------------------------------------------------------------------
+// Phase 12 — AI (final phase). Per the phase's scoping note: Revenue/Demand/
+// Inventory Forecast are stateless statistical computation over existing
+// data (Reservation, Invoice, PosPayment, StockLedgerEntry, ...) — same
+// "no migration needed" precedent as Phase 9 Reports, so no tables for
+// those. Only the AI Chatbot needs persistence, to show conversation
+// history — a single flat, ordered list per (organization, user), not a
+// multi-thread conversation model. The chatbot/narrative features
+// themselves are a real Anthropic API integration gated on
+// ANTHROPIC_API_KEY with a template-based fallback when unset — see
+// src/features/ai/infrastructure/ai-provider.ts.
+// ---------------------------------------------------------------------
+
+enum AiChatRole {
+  USER
+  ASSISTANT
+}
+
+model AiChatMessage {
+  id             String     @id @default(cuid())
+  organizationId String
+  userId         String
+  role           AiChatRole
+  content        String
+  createdAt      DateTime   @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, userId, createdAt])
+  @@map("ai_chat_messages")
 }
