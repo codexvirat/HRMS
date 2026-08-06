@@ -76,6 +76,12 @@ model Organization {
   notifications Notification[]
   subscription  Subscription?
 
+  paymentLinks         PaymentLink[]
+  printerDevices       PrinterDevice[]
+  channelConnections   ChannelConnection[]
+  iotEventLogs         IotEventLog[]
+  accountingExportLogs AccountingExportLog[]
+
   @@map("organizations")
 }
 
@@ -410,6 +416,7 @@ model Invoice {
   lineItems    InvoiceLineItem[]
   payments     InvoicePayment[]
   creditNotes  CreditNote[]
+  paymentLinks PaymentLink[]
 
   @@unique([organizationId, invoiceNumber])
   @@index([organizationId])
@@ -1069,6 +1076,14 @@ enum FinancePaymentMethod {
   UPI
   BANK_TRANSFER
   OTHER
+  // Added in Phase 11 (Integrations): a payment confirmed by a Stripe/
+  // Razorpay webhook. CARD was considered (an online gateway charge often
+  // *is* a card), but it would blur the line between "card swiped at the
+  // desk" and "paid through a hosted checkout link" in every ledger/report
+  // view that groups by method — and PosPaymentMethod already has its own
+  // separate CARD for the in-person POS flow, unaffected by this addition.
+  // ONLINE keeps gateway-settled payments distinctly attributable.
+  ONLINE
 }
 
 // A payment received against a PMS Invoice. Revenue is recognized at
@@ -1455,4 +1470,157 @@ model Notification {
   @@index([organizationId, createdAt])
   @@index([userId])
   @@map("notifications")
+}
+
+// ---------------------------------------------------------------------
+// Phase 11 — Integrations. See CRITICAL SCOPING note in the phase spec:
+// no live credentials exist for any external service in this repo. Every
+// model below is genuinely used by real, correct code (signature
+// verification, ESC/POS byte generation, Tally XML export, ...); only the
+// *network calls* that would need a partner's live credentials are stubbed
+// out at the action layer, never faked here in the schema.
+// ---------------------------------------------------------------------
+
+enum PaymentProvider {
+  STRIPE
+  RAZORPAY
+}
+
+enum PaymentLinkStatus {
+  PENDING
+  PAID
+  EXPIRED
+  FAILED
+}
+
+// One row per payment attempt on an Invoice — a fresh "Create payment link"
+// click creates a new PaymentLink rather than reusing a PENDING one, so the
+// history of every attempt (including abandoned/expired ones) is visible.
+model PaymentLink {
+  id                String            @id @default(cuid())
+  organizationId    String
+  invoiceId         String
+  provider          PaymentProvider
+  providerReference String
+  amount            Decimal           @db.Decimal(10, 2)
+  status            PaymentLinkStatus @default(PENDING)
+  url               String
+  createdAt         DateTime          @default(now())
+  paidAt            DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invoice      Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([invoiceId])
+  @@index([provider, providerReference])
+  @@map("payment_links")
+}
+
+enum PrinterType {
+  RECEIPT
+  KITCHEN
+}
+
+// A configured ESC/POS network printer (standard port 9100). Genuinely
+// dialable via net.Socket — see integrations/actions/escpos.ts — but cannot
+// be verified against physical hardware in this environment.
+model PrinterDevice {
+  id             String      @id @default(cuid())
+  organizationId String
+  name           String
+  type           PrinterType
+  ipAddress      String
+  port           Int         @default(9100)
+  isActive       Boolean     @default(true)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("printer_devices")
+}
+
+enum ChannelType {
+  BOOKING_COM
+  AIRBNB
+  EXPEDIA
+  AGODA
+  GOIBIBO
+  MANUAL
+}
+
+enum ChannelConnectionStatus {
+  NOT_CONNECTED
+  CONNECTED
+  ERROR
+}
+
+// One row per OTA channel a hotel could theoretically connect. Every
+// channel except MANUAL requires a partner API application this repo has no
+// access to — see syncChannel() in channel-connection.action.ts, which
+// refuses to make a network call for anything but MANUAL.
+model ChannelConnection {
+  id             String                  @id @default(cuid())
+  organizationId String
+  channel        ChannelType
+  status         ChannelConnectionStatus @default(NOT_CONNECTED)
+  // Placeholder for a future partner API credential blob. Never populated
+  // with anything real in this phase.
+  credentials    Json?
+  lastSyncAt     DateTime?
+  lastSyncNote   String?
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, channel])
+  @@index([organizationId])
+  @@map("channel_connections")
+}
+
+// Inbound event from any vendor's IoT gateway (biometric reader, door lock,
+// ...) that POSTs to /api/v1/iot/events, authenticated with the same ApiKey
+// mechanism as every other /api/v1 route. Deliberately vendor-agnostic —
+// `source`/`eventType` are free text, not a foreign key to a device table,
+// since no concrete vendor integration is in scope for this phase.
+model IotEventLog {
+  id             String   @id @default(cuid())
+  organizationId String
+  source         String
+  eventType      String
+  payload        Json
+  receivedAt     DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, receivedAt])
+  @@map("iot_event_logs")
+}
+
+enum AccountingExportProvider {
+  TALLY
+  ZOHO_BOOKS
+}
+
+// Audit trail of accounting exports generated. Tally exports are real (a
+// generated XML file); Zoho Books stays a stub (see ZohoBooksConfig in
+// data/zoho.ts) until OAuth credentials exist, so no ZOHO_BOOKS row is ever
+// created by real code today — the enum member exists so the export-history
+// UI and provider list already have a place for it.
+model AccountingExportLog {
+  id             String                   @id @default(cuid())
+  organizationId String
+  provider       AccountingExportProvider
+  dateRangeFrom  DateTime
+  dateRangeTo    DateTime
+  format         String
+  createdAt      DateTime                 @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@map("accounting_export_logs")
 }

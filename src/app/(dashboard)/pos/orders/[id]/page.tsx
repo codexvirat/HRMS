@@ -9,6 +9,8 @@ import { OrderItemStatusBadge } from '@/features/pos/components/order-item-statu
 import { RemoveOrderItemButton } from '@/features/pos/components/remove-order-item-button';
 import { computeOrderTotals, getOrderById } from '@/features/pos/data/orders';
 import { getMenuItemOptions } from '@/features/pos/data/menu';
+import { PrintOrderButtons } from '@/features/integrations/components/print-order-buttons';
+import { getActivePrinterDevices } from '@/features/integrations/data/printer-devices';
 
 const TYPE_LABELS: Record<string, string> = {
   DINE_IN: 'Dine-in',
@@ -19,9 +21,10 @@ const TYPE_LABELS: Record<string, string> = {
 export default async function OrderDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const organizationId = await requireActiveOrganizationId();
-  const [order, menuItems] = await Promise.all([
+  const [order, menuItems, printers] = await Promise.all([
     getOrderById(organizationId, id),
     getMenuItemOptions(organizationId),
+    getActivePrinterDevices(organizationId),
   ]);
 
   if (!order) {
@@ -30,6 +33,8 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
 
   const totals = computeOrderTotals(order);
   const tableNames = order.tables.map((t) => t.table.name).join(', ');
+  const receiptPrinters = printers.filter((p) => p.type === 'RECEIPT');
+  const kitchenPrinters = printers.filter((p) => p.type === 'KITCHEN');
 
   return (
     <div className="grid max-w-3xl gap-6">
@@ -46,6 +51,12 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
         </div>
         <Badge variant={order.status === 'OPEN' ? 'secondary' : 'default'}>{order.status}</Badge>
       </div>
+
+      <PrintOrderButtons
+        orderId={order.id}
+        receiptPrinters={receiptPrinters}
+        kitchenPrinters={kitchenPrinters}
+      />
 
       <Card>
         <CardHeader>

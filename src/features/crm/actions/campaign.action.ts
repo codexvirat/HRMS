@@ -5,8 +5,9 @@ import { revalidatePath } from 'next/cache';
 import { requireActiveOrganizationId } from '@/core/infrastructure/auth/session';
 import { prisma } from '@/core/infrastructure/db/prisma';
 
+import { getActiveNotificationProvider } from '@/features/integrations/actions/notification-provider-real';
+
 import { resolveCampaignAudience } from '../data/campaigns';
-import { getNotificationProvider } from '../infrastructure/notification-provider';
 import { campaignSchema } from '../schemas/campaign.schema';
 import type { ActionResult } from './action-result';
 
@@ -90,7 +91,12 @@ export async function sendCampaign(campaignId: string): Promise<SendCampaignResu
   }
 
   const audience = await resolveCampaignAudience(organizationId, campaign);
-  const provider = getNotificationProvider();
+  // Phase 11 (Integrations) call-through: picks a real WhatsApp/Email
+  // provider per channel when configured, falling back to
+  // SimulatedNotificationProvider (Phase 8's original placeholder)
+  // otherwise. This is the one place CRM defers to Integrations — see
+  // getActiveNotificationProvider()'s doc comment.
+  const provider = getActiveNotificationProvider();
 
   const targetable = audience.filter((customer) =>
     campaign.channel === 'EMAIL' ? Boolean(customer.email) : Boolean(customer.phone),
