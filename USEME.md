@@ -1,0 +1,391 @@
+# Using the HRMS Platform
+
+A complete, beginner-friendly guide to running this platform and using everything in it —
+written so that anyone (not just a developer) can get it running and understand what
+every screen does. It covers all twelve building blocks of the product: Landing site →
+Auth → Dashboard → Hotel PMS → Restaurant POS → Inventory ERP → Finance → CRM → Reports →
+Admin → Integrations → AI.
+
+## Table of contents
+
+1. [What this platform is](#1-what-this-platform-is)
+2. [Words you'll see everywhere (glossary)](#2-words-youll-see-everywhere-glossary)
+3. [First-time setup](#3-first-time-setup)
+4. [Your first 15 minutes](#4-your-first-15-minutes)
+5. [Roles: who can do what](#5-roles-who-can-do-what)
+6. [Becoming a platform super admin (optional)](#6-becoming-a-platform-super-admin-optional)
+7. [Tour of every module](#7-tour-of-every-module)
+8. [Common day-to-day workflows](#8-common-day-to-day-workflows)
+9. [Enabling optional integrations](#9-enabling-optional-integrations)
+10. [Running checks (for developers)](#10-running-checks-for-developers)
+11. [Troubleshooting / FAQ](#11-troubleshooting--faq)
+
+---
+
+## 1. What this platform is
+
+This is one web application that runs a hotel, a restaurant, or both, end to end:
+bookings and check-in/out, restaurant orders and kitchen tickets, stock and purchasing,
+accounting, customer loyalty, reporting, staff/admin controls, third-party connections
+(payments, messaging, printers), and an AI assistant. It's built as a **multi-tenant
+SaaS** — meaning many different businesses ("organizations") can each have their own
+private data on the same running app, completely isolated from each other.
+
+You don't need to understand the code to use it. Sections 3–9 below are the "user manual"
+part; Section 10 is only for people editing the code.
+
+## 2. Words you'll see everywhere (glossary)
+
+| Term                                    | Meaning                                                                                                                                                                                                                                                                     |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Organization** (also called "tenant") | One business account on the platform — e.g. one hotel group. Everything you create (rooms, orders, staff, money) belongs to your organization and no one else can see it.                                                                                                   |
+| **Member**                              | A person who belongs to your organization, with a role (Owner/Admin/Manager/Staff).                                                                                                                                                                                         |
+| **Role / RBAC**                         | "Role-Based Access Control" — what each member is allowed to click and change, based on their role.                                                                                                                                                                         |
+| **Platform admin**                      | A completely separate, higher-level account that can see _every_ organization on the whole server. Normal members never have this. See Section 6.                                                                                                                           |
+| **PMS**                                 | "Property Management System" — the hotel side (rooms, reservations, housekeeping).                                                                                                                                                                                          |
+| **POS**                                 | "Point of Sale" — the restaurant side (tables, orders, billing).                                                                                                                                                                                                            |
+| **Ledger / Journal entry**              | An accounting record. Every sale, payment, or expense automatically creates one — you don't need accounting knowledge to use the app, but Finance module screens use this language.                                                                                         |
+| **Webhook**                             | A message an external service (like Stripe) sends back to this app automatically, e.g. "this payment succeeded." You don't click anything for this to happen.                                                                                                               |
+| **Simulated / Template mode**           | A safe placeholder behavior the app uses for a feature (like sending WhatsApp messages or AI chat) when you haven't connected the real external service yet. Nothing breaks — it just doesn't reach the outside world until you add the credentials described in Section 9. |
+
+---
+
+## 3. First-time setup
+
+**Before you start, install:**
+
+- [Node.js](https://nodejs.org) version 20 or later
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (used to run the database)
+
+**Then, in a terminal, inside the project folder:**
+
+```bash
+# 1. Install all dependencies (takes a couple of minutes the first time)
+npm install
+
+# 2. Start the database and cache (Postgres + Redis) in the background
+docker compose -f docker/docker-compose.yml up -d
+
+# 3. Create your local environment file from the template
+cp .env.example .env
+```
+
+> On Windows PowerShell, use `Copy-Item .env.example .env` instead of `cp`.
+
+Now open the new `.env` file in any text editor and fill in these values (the rest of the
+file can stay blank — see Section 9 for what they're for):
+
+```
+DATABASE_URL="postgresql://hrms:hrms@localhost:5433/hrms_dev?schema=public"
+REDIS_URL="redis://localhost:6379"
+NEXT_PUBLIC_APP_URL="http://localhost:3000"
+BETTER_AUTH_URL="http://localhost:3000"
+BETTER_AUTH_SECRET=paste-a-random-secret-here
+```
+
+To generate a value for `BETTER_AUTH_SECRET`, run:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+```
+
+and paste the result in. The `DATABASE_URL`/`REDIS_URL`/`NEXT_PUBLIC_APP_URL` values above
+already match the Docker setup — you don't need to change them for local use.
+
+**Finally:**
+
+```bash
+# 4. Create all the database tables
+npm run db:migrate
+
+# 5. Start the app
+npm run dev
+```
+
+Open **http://localhost:3000** in your browser. You should see the landing page.
+
+---
+
+## 4. Your first 15 minutes
+
+1. Click **Sign up** (or go to `/register`). Fill in:
+   - Your name
+   - Your business name (this becomes your organization — no separate step needed)
+   - Email and password
+2. Submit — you're taken straight to `/dashboard`. This is your home screen from now on.
+3. Look at the left sidebar: **Dashboard, Hotel PMS, Restaurant POS, Inventory ERP,
+   Finance, CRM, Reports, Admin, Integrations, AI.** Every one of these is a full module,
+   covered in [Section 7](#7-tour-of-every-module).
+4. A brand-new organization has no rooms, menu items, or stock yet. A sensible first path:
+   - **Hotel:** Hotel PMS → Room Types → add a room type → Rooms → add a few rooms →
+     Reservations → New Reservation.
+   - **Restaurant:** Restaurant POS → Menu → add categories/items → Tables → add tables →
+     Orders → New Order.
+5. Invite your team from **Admin → Members** (see Section 5 for what each role can do).
+
+---
+
+## 5. Roles: who can do what
+
+Every member of your organization has exactly one role, set when they're invited (and
+changeable later from **Admin → Members**):
+
+| Role        | Can do                                                                                                                                                                                                                 |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Owner**   | Everything — including things Admin can't: deleting the organization and managing fine-grained access control. There's exactly one of these per organization (whoever registered it, unless ownership is transferred). |
+| **Admin**   | Almost everything: manage staff, all operational modules, and organization Settings.                                                                                                                                   |
+| **Manager** | Full day-to-day access to PMS, POS, Inventory, and CRM; can view (not edit) Finance; can't manage staff.                                                                                                               |
+| **Staff**   | Front-of-house access: full POS, view-only PMS/Inventory/CRM. Good for a cashier or waiter account.                                                                                                                    |
+
+To invite someone: **Admin → Members → Invite**. Enter their email and pick a role. Since
+outgoing email isn't connected yet by default (see Section 9), the invite link is also
+shown directly on screen — copy it and send it to them yourself (WhatsApp, Slack, etc.).
+They open the link at `/accept-invitation`, sign in or create an account with that exact
+email, and accept.
+
+---
+
+## 6. Becoming a platform super admin (optional)
+
+Everything above is scoped to _your_ organization. There's also a separate, higher-level
+console for whoever runs the platform itself, which can see and manage **every**
+organization on the server — useful if you're the one hosting this for multiple
+customers, not if you're just running one hotel/restaurant.
+
+There is intentionally no button to grant this to yourself (for security). Instead, run
+this from a terminal on the server:
+
+```bash
+npm run admin:grant -- you@example.com
+```
+
+(The person must have already signed up once.) After that, log out and back in — a
+**Platform** section appears in your sidebar with:
+
+- **Organizations** — see every tenant on the platform; suspend or reactivate one.
+- **Plans** — define pricing plans (name, price, limits).
+- **Subscriptions** — record which plan/status each organization is on. (This is
+  bookkeeping only — it does not itself charge a credit card; see Section 9 for real
+  payment collection.)
+
+---
+
+## 7. Tour of every module
+
+### Dashboard
+
+Your home screen: today's revenue, room occupancy, pending payments, low-stock warnings,
+and recent activity, all in one glance.
+
+### Hotel PMS (property management)
+
+- **Room Types / Rooms** — the categories you rent out (e.g. "Deluxe") and the physical
+  rooms in each category.
+- **Reservations** — create a booking, check the guest in on arrival, check them out on
+  departure, or cancel. The "New Reservation" screen has a microphone button that can
+  fill in dates and guest counts from your voice (best supported in Chrome).
+- **Guests** — a directory of everyone who's stayed, with loyalty points and an optional
+  blacklist flag.
+- **Housekeeping / Maintenance** — task lists that fill in automatically (checking a
+  guest out creates a cleaning task).
+- **Rates** — set a different price for specific dates (e.g. a holiday surcharge).
+
+Checking a guest out automatically creates an **Invoice**. Open the reservation to record
+how they paid (cash, card, bank transfer), or send them an online payment link once
+Stripe/Razorpay are connected (Section 9).
+
+### Restaurant POS (point of sale)
+
+- **Tables** — your floor plan and which tables are occupied.
+- **Menu** — categories and items you sell, with prices.
+- **Orders** — start a new order, add items, optionally apply a CRM coupon code, and take
+  payment (splitting across multiple payment methods is supported). Marking an order
+  fully paid automatically: removes the right amount of ingredients from Inventory
+  (if a recipe is set up), records the sale in Finance, and updates the customer's CRM
+  profile.
+- **Kitchen** — a live screen of what's cooking, for the kitchen staff.
+- Every order has **Print Bill** / **Print KOT** buttons that send to a configured
+  network printer (Section 7's Integrations module).
+
+### Inventory ERP
+
+- **Items / Categories / Warehouses / Suppliers** — your raw materials and stock
+  locations.
+- **Purchase Orders** — order stock from a supplier, then **Receive** it (recording batch
+  number, cost, and expiry date) to add it to your shelves.
+- **Transfers** — move stock between two warehouses.
+- **Adjustments** — record wastage, damage, expiry, or a manual stock correction.
+- **Recipes** — tell the system how much of each ingredient a menu item uses; this is
+  what powers automatic stock deduction when POS sells that item.
+- **Valuation** — the total money-value of everything currently in stock.
+
+### Finance
+
+A real, always-accurate set of accounting books that keeps itself up to date — you
+generally only touch this to record something the system couldn't see on its own
+(like an expense).
+
+- **Chart of Accounts** — the built-in categories (Cash, Bank, Room Revenue, Tax
+  Payable, …) plus any you add.
+- **Journal / Ledger** — every transaction ever recorded, and a running balance per
+  account.
+- **Cash Book / Bank Accounts** — a filtered view for just cash, or just one bank
+  account.
+- **Expenses** — log a bill or purchase; it updates the books automatically.
+- **Credit Notes** — issue a refund against an invoice or a POS order.
+- **Tax Rates** and **Reports → P&L / GST** — for statutory/tax reporting.
+
+### CRM (customers)
+
+- **Customers** — one record per phone number, automatically built up from both hotel
+  checkouts and restaurant sales, tracking loyalty points, total spend, and visit count.
+- **Membership Tiers** — customers are automatically promoted as their points grow.
+- **Coupons** — create a discount code and redeem it at POS checkout.
+- **Campaigns** — send a message to a group of customers (everyone, this month's
+  birthdays, an anniversary list, or a specific tier) over SMS, WhatsApp, or email.
+  Until you connect a real provider (Section 9), sending is _simulated_ — it's logged
+  as sent but doesn't actually leave the building, so you can safely try it out.
+- **Notification Log** — a record of every message attempt and its status.
+
+### Reports
+
+Cross-cutting reports, each with a date-range picker and a "Download CSV" button: Hotel
+(occupancy %, average room rate, revenue per room), Restaurant (best-selling categories,
+average order size, busiest hours), Inventory (stock value, movement, top-consumed
+items), Financial/Tax (profit & loss, GST), Employees (who's on the team and how active
+they've been), Customers (loyalty tiers, top spenders).
+
+### Admin
+
+- **Members** — invite people, change roles, remove access.
+- **Audit Logs** — a searchable history of who did what and when.
+- **API Keys** — generate a secret key so an external script or device can talk to this
+  app's API. The full key is only ever shown once — copy it immediately.
+- **Notifications** — an in-app "needs attention" list (e.g. low stock, overdue
+  invoices).
+- **Settings** — your organization's name, timezone, and currency.
+
+### Integrations
+
+This is the "connect the outside world" module. Every card here tells you plainly
+whether it's live or still waiting on credentials.
+
+- **Payments** — generate an online payment link for an invoice (Stripe or Razorpay);
+  it updates to "paid" by itself once the guest actually pays.
+- **WhatsApp & Email** — shows whether real message delivery is on, or CRM is still
+  using the safe simulated mode.
+- **Accounting Export** — download a Tally-compatible file of your books for any date
+  range. (Zoho Books support is listed as "not yet connected" — it needs a developer
+  account with Zoho.)
+- **Printers** — register a network printer's IP address so POS can print bills/KOTs.
+- **Channel Manager** — a place to register a connection to booking sites (Booking.com,
+  Airbnb, Expedia, Agoda, Goibibo). These require an approved partnership with that
+  company before they can actually sync — until then they'll show "requires partner
+  credentials." There's also a "Manual" channel type for a hotel not using any OTA yet.
+- **IoT & Devices** — a generic inbox for events from hardware like a biometric door
+  lock, if that hardware is set up to send them here.
+
+### AI
+
+- **Chat** — ask plain-English questions about your business ("how's occupancy this
+  week?"); answers are based on your organization's real numbers, not generic guesses.
+  Works immediately in a simple template mode; connecting a real AI key (Section 9)
+  makes it properly conversational. Has a voice-input button too.
+- **Revenue Forecast** / **Demand Forecast** — a prediction of the next several days'
+  revenue/occupancy based on your own history. This is plain statistics, not an external
+  service — always available, no setup needed.
+- **Inventory Forecast** — predicts which items will run out soonest, so you can reorder
+  in time.
+- **AI Report Narrative** — turns a date range's numbers into a short written summary,
+  clearly labeled as either AI-generated or the built-in numbers-only version.
+
+---
+
+## 8. Common day-to-day workflows
+
+**Book and check out a hotel guest, start to finish:**
+Hotel PMS → Reservations → New Reservation → (later) Check In → (on departure) Check Out
+→ this creates an Invoice → open it → Record Payment (or send an online payment link).
+
+**Sell food and watch everything else update on its own:**
+Restaurant POS → New Order → add items → (optional) apply a coupon → Record full Payment
+→ check Inventory (stock went down), Finance (a new ledger entry appeared), and CRM (the
+customer's profile updated, if their phone number was captured).
+
+**Restock the kitchen/store:**
+Inventory → Purchase Orders → New → fill in supplier and items → save → open it → Receive
+(enter batch number, cost, expiry) → stock levels and average cost update.
+
+**Log a business expense:**
+Finance → Expenses → New Expense → choose a category and how it was paid → done, the
+books update automatically.
+
+**Send a birthday promotion:**
+CRM → Campaigns → New Campaign → audience "Birthday this month" → Send.
+
+**Export your accounting data to Tally:**
+Integrations → Accounting Export → choose a date range → Export Tally XML.
+
+---
+
+## 9. Enabling optional integrations
+
+None of these are required to use the platform. Each one only unlocks a specific feature
+that inherently needs to talk to an outside service — everything else works with zero
+setup. Add a value to `.env`, restart the app (`npm run dev` again), and that feature
+turns on automatically.
+
+| To unlock…                                          | …add these to `.env`                                                                | …get them from                                           |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Guests paying invoices online by card               | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`                                        | [dashboard.stripe.com](https://dashboard.stripe.com)     |
+| Guests paying invoices online via UPI/cards (India) | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`                 | [dashboard.razorpay.com](https://dashboard.razorpay.com) |
+| Real WhatsApp campaign delivery                     | `WHATSAPP_CLOUD_API_TOKEN`, `WHATSAPP_CLOUD_API_PHONE_NUMBER_ID`                    | Meta's WhatsApp Cloud API                                |
+| Real email campaign delivery                        | `RESEND_API_KEY`, `RESEND_FROM_EMAIL`                                               | [resend.com](https://resend.com)                         |
+| A properly conversational AI chat and narrative     | `ANTHROPIC_API_KEY`                                                                 | [console.anthropic.com](https://console.anthropic.com)   |
+| File/receipt uploads                                | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Any S3-compatible storage provider                       |
+
+---
+
+## 10. Running checks (for developers)
+
+Only relevant if you're editing the code, not just using the app:
+
+```bash
+npm run typecheck   # TypeScript type-checking
+npm run lint         # Code style / correctness checks
+npm test             # Full automated test suite
+npm run test:e2e     # Browser end-to-end tests
+npm run build        # Production build — also catches route errors
+npm run db:studio    # Visual database browser
+```
+
+---
+
+## 11. Troubleshooting / FAQ
+
+**"Can't connect to the database" when starting the app.**
+Make sure Docker Desktop is running and you started the containers:
+`docker compose -f docker/docker-compose.yml up -d`. Check `DATABASE_URL` in `.env` uses
+port `5433` (not the usual Postgres port 5432 — this app intentionally uses a different
+port so it doesn't clash with any other Postgres already on your machine).
+
+**I only see "Dashboard" in the sidebar, nothing else.**
+Log out and back in — your session may be stale after a fresh setup.
+
+**I can't reach `/admin/platform`.**
+That's the separate, higher-level "platform admin" area — see Section 6. It's not part
+of your organization's normal Admin module.
+
+**A campaign, payment, or AI chat says "simulated" / "not configured" / gives a
+template-only answer.**
+That's expected and safe — it means the related external service (Section 9) hasn't
+been connected yet. Nothing is broken; add the credentials when you're ready to go live.
+
+**Do I need to know accounting to use Finance?**
+No — for day-to-day use you just record expenses and check reports. The double-entry
+bookkeeping happens automatically behind the scenes for every sale and payment.
+
+**Can two different businesses use the same running app without seeing each other's
+data?**
+Yes — that's the whole point of "organizations" (Section 2). Data is completely
+separated per organization; only a platform admin (Section 6) can see across all of them.
