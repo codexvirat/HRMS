@@ -1,4 +1,5 @@
 import { env } from '@/lib/env';
+import { isS3Configured } from '@/core/infrastructure/storage/s3-client';
 
 // Server-only booleans — never leak the underlying secret values to a
 // client component, only whether each provider is configured. Every check
@@ -42,6 +43,7 @@ export interface IntegrationStatusSummary {
   email: boolean;
   tally: boolean;
   zohoBooks: boolean;
+  s3: boolean;
 }
 
 export function getIntegrationStatusSummary(): IntegrationStatusSummary {
@@ -52,5 +54,6 @@ export function getIntegrationStatusSummary(): IntegrationStatusSummary {
     email: isEmailConfigured(),
     tally: isTallyConfigured(),
     zohoBooks: isZohoBooksConfigured(),
+    s3: isS3Configured(),
   };
 }

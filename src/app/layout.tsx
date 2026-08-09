@@ -1,8 +1,9 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Geist, Geist_Mono } from 'next/font/google';
 import './globals.css';
 
 import { QueryProvider } from '@/components/providers/query-provider';
+import { ServiceWorkerRegistration } from '@/components/providers/service-worker-registration';
 import { ThemeProvider } from '@/components/providers/theme-provider';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -21,6 +22,11 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: siteConfig.name,
   description: siteConfig.description,
+  appleWebApp: { capable: true, statusBarStyle: 'default', title: siteConfig.name },
+};
+
+export const viewport: Viewport = {
+  themeColor: '#111827',
 };
 
 export default function RootLayout({
@@ -35,6 +41,7 @@ export default function RootLayout({
           <QueryProvider>
             <TooltipProvider>{children}</TooltipProvider>
             <Toaster />
+            <ServiceWorkerRegistration />
           </QueryProvider>
         </ThemeProvider>
       </body>

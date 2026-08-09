@@ -90,6 +90,29 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
 
       <Card>
         <CardHeader>
+          <CardTitle>Loyalty point redemptions</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {customer.loyaltyRedemptions.length === 0 ? (
+            <p className="text-muted-foreground text-sm">No points redeemed yet.</p>
+          ) : (
+            <ul className="grid gap-2 text-sm">
+              {customer.loyaltyRedemptions.map((redemption) => (
+                <li key={redemption.id} className="flex items-center justify-between">
+                  <span>{redemption.pointsRedeemed} points</span>
+                  <span className="text-muted-foreground text-xs">
+                    -${Number(redemption.amountDiscounted).toFixed(2)} ·{' '}
+                    {new Date(redemption.redeemedAt).toLocaleDateString()}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
           <CardTitle>Notification history</CardTitle>
         </CardHeader>
         <CardContent>

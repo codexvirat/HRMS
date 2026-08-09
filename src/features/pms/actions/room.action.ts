@@ -16,6 +16,9 @@ export async function createRoom(
 
   const parsed = roomSchema.safeParse({
     roomTypeId: formData.get('roomTypeId'),
+    // Absent entirely (not just empty) when the org has no properties yet —
+    // the Select isn't rendered at all in that case (RoomFormDialog).
+    propertyId: formData.get('propertyId') ?? '',
     number: formData.get('number'),
     floor: formData.get('floor'),
   });
@@ -39,10 +42,20 @@ export async function createRoom(
     };
   }
 
+  if (parsed.data.propertyId) {
+    const property = await prisma.property.findFirst({
+      where: { id: parsed.data.propertyId, organizationId },
+    });
+    if (!property) {
+      return { success: false, error: 'Property not found.' };
+    }
+  }
+
   await prisma.room.create({
     data: {
       organizationId,
       roomTypeId: parsed.data.roomTypeId,
+      propertyId: parsed.data.propertyId || null,
       number: parsed.data.number,
       floor: parsed.data.floor || null,
     },

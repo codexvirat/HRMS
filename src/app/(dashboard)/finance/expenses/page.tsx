@@ -7,8 +7,10 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { requireActiveOrganizationId } from '@/core/infrastructure/auth/session';
+import { isS3Configured } from '@/core/infrastructure/storage/s3-client';
 import { getExpenseAccounts } from '@/features/finance/data/accounts';
 import { getBankAccounts } from '@/features/finance/data/bank-accounts';
+import { AttachReceiptDialog } from '@/features/finance/components/attach-receipt-dialog';
 import { ExpenseFormDialog } from '@/features/finance/components/expense-form-dialog';
 import { getExpenses } from '@/features/finance/data/expenses';
 import { getTaxRates } from '@/features/finance/data/tax-rates';
@@ -23,6 +25,7 @@ export default async function ExpensesPage() {
     getTaxRates(organizationId),
     getBankAccounts(organizationId),
   ]);
+  const receiptsEnabled = isS3Configured();
 
   return (
     <div className="grid gap-4">
@@ -33,6 +36,7 @@ export default async function ExpensesPage() {
           suppliers={suppliers}
           taxRates={taxRates.map((t) => ({ ...t, ratePercent: Number(t.ratePercent) }))}
           bankAccounts={bankAccounts}
+          receiptsEnabled={receiptsEnabled}
         />
       </div>
 
@@ -48,6 +52,7 @@ export default async function ExpensesPage() {
               <TableHead>Supplier</TableHead>
               <TableHead>Method</TableHead>
               <TableHead className="text-right">Amount</TableHead>
+              <TableHead className="text-right">Receipt</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -60,6 +65,22 @@ export default async function ExpensesPage() {
                 <TableCell>{expense.method}</TableCell>
                 <TableCell className="text-right">
                   ${(Number(expense.amount) + Number(expense.taxAmount)).toFixed(2)}
+                </TableCell>
+                <TableCell className="text-right">
+                  {expense.receiptKey ? (
+                    <a
+                      href={`/api/finance/expenses/${expense.id}/receipt`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-primary hover:underline"
+                    >
+                      View
+                    </a>
+                  ) : receiptsEnabled ? (
+                    <AttachReceiptDialog expenseId={expense.id} />
+                  ) : (
+                    <span className="text-muted-foreground">—</span>
+                  )}
                 </TableCell>
               </TableRow>
             ))}

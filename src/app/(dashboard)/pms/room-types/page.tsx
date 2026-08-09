@@ -8,17 +8,26 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { siteConfig } from '@/config/site';
+import { getOrganization } from '@/features/admin/data/org-settings';
 import { deleteRoomType } from '@/features/pms/actions/room-type.action';
 import { DeleteButton } from '@/components/shared/delete-button';
+import { BookingLinkCard } from '@/features/pms/components/booking-link-card';
 import { RoomTypeFormDialog } from '@/features/pms/components/room-type-form-dialog';
 import { getRoomTypes } from '@/features/pms/data/rooms';
 
 export default async function RoomTypesPage() {
   const organizationId = await requireActiveOrganizationId();
-  const roomTypes = await getRoomTypes(organizationId);
+  const [roomTypes, organization] = await Promise.all([
+    getRoomTypes(organizationId),
+    getOrganization(organizationId),
+  ]);
+  const bookingUrl = `${siteConfig.url}/book/${organization.slug}`;
 
   return (
     <div className="grid gap-4">
+      <BookingLinkCard bookingUrl={bookingUrl} />
+
       <div className="flex items-center justify-between">
         <p className="text-muted-foreground text-sm">{roomTypes.length} room types</p>
         <RoomTypeFormDialog />

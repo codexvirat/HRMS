@@ -64,6 +64,13 @@ export function GuestFormDialog() {
               <Input id="guest-id-number" name="idProofNumber" />
             </div>
           </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="guest-gstin">GSTIN (optional, for B2B invoices)</Label>
+            <Input id="guest-gstin" name="gstin" placeholder="27AAAAA0000A1Z5" maxLength={15} />
+            {state?.fieldErrors?.gstin && (
+              <p className="text-destructive text-xs">{state.fieldErrors.gstin[0]}</p>
+            )}
+          </div>
           {state?.error && <p className="text-destructive text-sm">{state.error}</p>}
           <DialogFooter>
             <Button type="submit" disabled={pending} className="w-full">

@@ -21,6 +21,7 @@ export async function createGuest(
     phone: formData.get('phone'),
     idProofType: formData.get('idProofType'),
     idProofNumber: formData.get('idProofNumber'),
+    gstin: formData.get('gstin'),
   });
 
   if (!parsed.success) {
@@ -39,6 +40,7 @@ export async function createGuest(
       phone: parsed.data.phone || null,
       idProofType: parsed.data.idProofType || null,
       idProofNumber: parsed.data.idProofNumber || null,
+      gstin: parsed.data.gstin || null,
     },
   });
 

@@ -73,6 +73,57 @@ export function OrgSettingsForm({
         </div>
       </div>
 
+      <div className="grid gap-1.5 border-t pt-4">
+        <p className="text-sm font-medium">GST (India)</p>
+        <p className="text-muted-foreground text-xs">
+          Optional. Leave blank and hotel invoices are generated with 0% GST — nothing is guessed.
+          Setting a rate here also enables the GST e-invoice JSON export on invoices.
+        </p>
+      </div>
+      <div className="grid grid-cols-3 gap-4">
+        <div className="grid gap-1.5">
+          <Label htmlFor="org-gstin">GSTIN</Label>
+          <Input
+            id="org-gstin"
+            name="gstin"
+            placeholder="27AAAAA0000A1Z5"
+            maxLength={15}
+            defaultValue={settings.gstin}
+            disabled={!canManage}
+          />
+          {state?.fieldErrors?.gstin && (
+            <p className="text-destructive text-xs">{state.fieldErrors.gstin[0]}</p>
+          )}
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="org-state-code">State code</Label>
+          <Input
+            id="org-state-code"
+            name="stateCode"
+            placeholder="27"
+            maxLength={2}
+            defaultValue={settings.stateCode}
+            disabled={!canManage}
+          />
+          {state?.fieldErrors?.stateCode && (
+            <p className="text-destructive text-xs">{state.fieldErrors.stateCode[0]}</p>
+          )}
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="org-gst-rate">Default GST rate (%)</Label>
+          <Input
+            id="org-gst-rate"
+            name="defaultGstRatePercent"
+            placeholder="12"
+            defaultValue={settings.defaultGstRatePercent}
+            disabled={!canManage}
+          />
+          {state?.fieldErrors?.defaultGstRatePercent && (
+            <p className="text-destructive text-xs">{state.fieldErrors.defaultGstRatePercent[0]}</p>
+          )}
+        </div>
+      </div>
+
       {state?.error && <p className="text-destructive text-sm">{state.error}</p>}
       {state?.success && <p className="text-sm text-emerald-600">Settings saved.</p>}
 

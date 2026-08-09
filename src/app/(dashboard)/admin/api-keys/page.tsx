@@ -20,7 +20,12 @@ export default async function ApiKeysPage() {
   return (
     <div className="grid gap-4">
       <div className="flex items-center justify-between">
-        <p className="text-muted-foreground text-sm">{apiKeys.length} API keys</p>
+        <p className="text-muted-foreground text-sm">
+          {apiKeys.length} API keys ·{' '}
+          <a href="/docs/api" target="_blank" rel="noreferrer" className="hover:underline">
+            API reference
+          </a>
+        </p>
         <ApiKeyCreateDialog />
       </div>
 

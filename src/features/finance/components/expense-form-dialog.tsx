@@ -31,11 +31,13 @@ export function ExpenseFormDialog({
   suppliers,
   taxRates,
   bankAccounts,
+  receiptsEnabled,
 }: {
   categories: { id: string; name: string }[];
   suppliers: { id: string; name: string }[];
   taxRates: { id: string; name: string; ratePercent: number }[];
   bankAccounts: { id: string; name: string }[];
+  receiptsEnabled: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [state, formAction, pending] = useActionState(createExpense, initialState);
@@ -68,7 +70,7 @@ export function ExpenseFormDialog({
         <DialogHeader>
           <DialogTitle>Record expense</DialogTitle>
         </DialogHeader>
-        <form action={formAction} className="grid gap-4">
+        <form action={formAction} className="grid gap-4" encType="multipart/form-data">
           <div className="grid gap-1.5">
             <Label htmlFor="exp-description">Description</Label>
             <Input
@@ -199,6 +201,22 @@ export function ExpenseFormDialog({
                   <p className="text-destructive text-xs">{state.fieldErrors.bankAccountId[0]}</p>
                 )}
               </div>
+            )}
+          </div>
+
+          <div className="grid gap-1.5">
+            <Label htmlFor="exp-receipt">Receipt (optional)</Label>
+            <Input
+              id="exp-receipt"
+              name="receipt"
+              type="file"
+              accept="image/*,.pdf"
+              disabled={!receiptsEnabled}
+            />
+            {!receiptsEnabled && (
+              <p className="text-muted-foreground text-xs">
+                File storage isn&apos;t configured — see Integrations to enable receipt uploads.
+              </p>
             )}
           </div>
 

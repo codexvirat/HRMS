@@ -9,6 +9,7 @@ const links = [
   { href: '/pms/reservations', label: 'Reservations' },
   { href: '/pms/rooms', label: 'Rooms' },
   { href: '/pms/room-types', label: 'Room Types' },
+  { href: '/pms/properties', label: 'Properties' },
   { href: '/pms/guests', label: 'Guests' },
   { href: '/pms/housekeeping', label: 'Housekeeping' },
   { href: '/pms/maintenance', label: 'Maintenance' },

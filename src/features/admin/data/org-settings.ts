@@ -12,6 +12,10 @@ export function parseOrgSettings(settings: unknown): OrgSettings {
     return {
       timezone: typeof value.timezone === 'string' ? value.timezone : undefined,
       currency: typeof value.currency === 'string' ? value.currency : undefined,
+      gstin: typeof value.gstin === 'string' ? value.gstin : undefined,
+      stateCode: typeof value.stateCode === 'string' ? value.stateCode : undefined,
+      defaultGstRatePercent:
+        typeof value.defaultGstRatePercent === 'number' ? value.defaultGstRatePercent : undefined,
     };
   }
   return {};

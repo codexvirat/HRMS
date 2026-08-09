@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { requireActiveOrganizationId } from '@/core/infrastructure/auth/session';
 import { prisma } from '@/core/infrastructure/db/prisma';
 
+import { createOrderCore } from '../data/create-order';
 import { addOrderItemSchema } from '../schemas/order-item.schema';
 import { orderSchema } from '../schemas/order.schema';
 import type { ActionResult } from './action-result';
@@ -40,46 +41,14 @@ export async function createOrder(
     };
   }
 
-  if (parsed.data.type === 'DINE_IN') {
-    const tables = await prisma.posTable.findMany({
-      where: { id: { in: parsed.data.tableIds }, organizationId },
-    });
-    if (tables.length !== parsed.data.tableIds.length) {
-      return { success: false, error: 'One or more selected tables were not found.' };
-    }
-    const unavailable = tables.filter((t) => t.status !== 'AVAILABLE');
-    if (unavailable.length > 0) {
-      return {
-        success: false,
-        error: `Table ${unavailable.map((t) => t.name).join(', ')} is not available.`,
-      };
-    }
-  }
-
-  const order = await prisma.posOrder.create({
-    data: {
-      organizationId,
-      type: parsed.data.type,
-      customerName: parsed.data.customerName || null,
-      customerPhone: parsed.data.customerPhone || null,
-      deliveryAddress: parsed.data.deliveryAddress || null,
-      notes: parsed.data.notes || null,
-      ...(parsed.data.type === 'DINE_IN'
-        ? { tables: { create: parsed.data.tableIds.map((tableId) => ({ tableId })) } }
-        : {}),
-    },
-  });
-
-  if (parsed.data.type === 'DINE_IN') {
-    await prisma.posTable.updateMany({
-      where: { id: { in: parsed.data.tableIds } },
-      data: { status: 'OCCUPIED' },
-    });
+  const result = await createOrderCore(organizationId, parsed.data);
+  if (!result.success) {
+    return result;
   }
 
   revalidatePath('/pos/orders');
   revalidatePath('/pos/tables');
-  return { success: true, orderId: order.id };
+  return result;
 }
 
 export async function addOrderItem(

@@ -2,6 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   BarChart3,
   BedDouble,
+  Briefcase,
   LayoutDashboard,
   Package,
   Plug,
@@ -25,6 +26,7 @@ export const navModules: NavModule[] = [
   { label: 'Restaurant POS', href: '/pos', icon: UtensilsCrossed },
   { label: 'Inventory ERP', href: '/inventory', icon: Package },
   { label: 'Finance', href: '/finance', icon: Wallet },
+  { label: 'Payroll', href: '/payroll', icon: Briefcase },
   { label: 'CRM', href: '/crm', icon: Users },
   { label: 'Reports', href: '/reports', icon: BarChart3 },
   { label: 'Admin', href: '/admin', icon: ShieldCheck },

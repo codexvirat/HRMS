@@ -25,6 +25,9 @@ export async function updateOrgSettings(
     name: formData.get('name'),
     timezone: formData.get('timezone'),
     currency: formData.get('currency'),
+    gstin: formData.get('gstin'),
+    stateCode: formData.get('stateCode'),
+    defaultGstRatePercent: formData.get('defaultGstRatePercent'),
   });
   if (!parsed.success) {
     return {
@@ -41,6 +44,11 @@ export async function updateOrgSettings(
       settings: {
         ...(parsed.data.timezone ? { timezone: parsed.data.timezone } : {}),
         ...(parsed.data.currency ? { currency: parsed.data.currency } : {}),
+        ...(parsed.data.gstin ? { gstin: parsed.data.gstin } : {}),
+        ...(parsed.data.stateCode ? { stateCode: parsed.data.stateCode } : {}),
+        ...(parsed.data.defaultGstRatePercent
+          ? { defaultGstRatePercent: Number(parsed.data.defaultGstRatePercent) }
+          : {}),
       },
     },
   });
@@ -55,6 +63,9 @@ export async function updateOrgSettings(
       name: parsed.data.name,
       timezone: parsed.data.timezone,
       currency: parsed.data.currency,
+      gstin: parsed.data.gstin,
+      stateCode: parsed.data.stateCode,
+      defaultGstRatePercent: parsed.data.defaultGstRatePercent,
     },
   });
 

@@ -6,13 +6,19 @@ import { requireActiveOrganizationId } from '@/core/infrastructure/auth/session'
 import { prisma } from '@/core/infrastructure/db/prisma';
 
 import { upsertCustomerFromContact } from '@/features/crm/actions/customer-sync.action';
+import { getOrganization, parseOrgSettings } from '@/features/admin/data/org-settings';
 
 import { getAvailableRooms } from '../data/reservations';
 import { computeStayTotal } from '../data/pricing';
+import { computeGstAmount } from '../data/gst-math';
 import { reservationSchema } from '../schemas/reservation.schema';
 import type { ActionResult } from './action-result';
 
 const LOYALTY_POINTS_PER_CURRENCY_UNIT = 0.1; // 1 point per 10 spent
+
+// Standard SAC (Services Accounting Code) for "Room or unit accommodation
+// services provided by Hotels, INN, Guest House, Club, etc." under GST.
+const HOTEL_ACCOMMODATION_SAC = '996311';
 
 export async function createReservation(
   _prev: ActionResult | null,
@@ -141,14 +147,26 @@ export async function checkOutReservation(reservationId: string): Promise<Action
     return { success: false, error: 'No room assigned to this reservation.' };
   }
 
-  const { nights, total, averageNightlyRate } = await computeStayTotal(
+  const {
+    nights,
+    total: subtotal,
+    averageNightlyRate,
+  } = await computeStayTotal(
     organizationId,
     reservation.roomTypeId,
     reservation.checkInDate,
     reservation.checkOutDate,
   );
-  const loyaltyPointsEarned = Math.floor(total * LOYALTY_POINTS_PER_CURRENCY_UNIT);
+  const loyaltyPointsEarned = Math.floor(subtotal * LOYALTY_POINTS_PER_CURRENCY_UNIT);
   const invoiceNumber = `INV-${Date.now().toString(36).toUpperCase()}`;
+
+  // GST: 0% unless the org has explicitly set a default rate (Admin →
+  // Settings) — never a guessed rate. See gst-math.ts for the CGST/SGST
+  // split assumption.
+  const organization = await getOrganization(organizationId);
+  const { defaultGstRatePercent = 0 } = parseOrgSettings(organization.settings);
+  const taxTotal = computeGstAmount(subtotal, defaultGstRatePercent);
+  const total = subtotal + taxTotal;
 
   await prisma.$transaction([
     prisma.reservation.update({
@@ -168,8 +186,8 @@ export async function checkOutReservation(reservationId: string): Promise<Action
         organizationId,
         reservationId,
         invoiceNumber,
-        subtotal: total,
-        taxTotal: 0,
+        subtotal,
+        taxTotal,
         total,
         status: 'UNPAID',
         lineItems: {
@@ -178,7 +196,9 @@ export async function checkOutReservation(reservationId: string): Promise<Action
               description: `Room charge (${nights} night${nights === 1 ? '' : 's'})`,
               quantity: nights,
               unitPrice: averageNightlyRate,
-              amount: total,
+              amount: subtotal,
+              hsnSac: HOTEL_ACCOMMODATION_SAC,
+              gstRatePercent: defaultGstRatePercent,
             },
           ],
         },

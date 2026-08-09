@@ -30,6 +30,7 @@ model Organization {
   members     Member[]
   invitations Invitation[]
 
+  properties         Property[]
   roomTypes          RoomType[]
   rooms              Room[]
   guests             Guest[]
@@ -65,12 +66,13 @@ model Organization {
   expenses        Expense[]
   creditNotes     CreditNote[]
 
-  customers         Customer[]
-  membershipTiers   MembershipTier[]
-  coupons           Coupon[]
-  couponRedemptions CouponRedemption[]
-  campaigns         Campaign[]
-  notificationLogs  NotificationLog[]
+  customers          Customer[]
+  membershipTiers    MembershipTier[]
+  coupons            Coupon[]
+  couponRedemptions  CouponRedemption[]
+  loyaltyRedemptions LoyaltyRedemption[]
+  campaigns          Campaign[]
+  notificationLogs   NotificationLog[]
 
   apiKeys       ApiKey[]
   notifications Notification[]
@@ -83,6 +85,13 @@ model Organization {
   accountingExportLogs AccountingExportLog[]
 
   aiChatMessages AiChatMessage[]
+
+  employees         Employee[]
+  shiftTemplates    ShiftTemplate[]
+  shiftAssignments  ShiftAssignment[]
+  attendanceRecords AttendanceRecord[]
+  payrollRuns       PayrollRun[]
+  payslips          Payslip[]
 
   @@map("organizations")
 }
@@ -247,6 +256,8 @@ model Member {
   role           String       @default("member")
   createdAt      DateTime
 
+  employee Employee?
+
   @@index([organizationId])
   @@index([userId])
   @@map("member")
@@ -286,6 +297,38 @@ model TwoFactor {
 
 // --- Hotel PMS (Phase 4) ---------------------------------------------------
 
+// Multi-property (Phase 14) — an org can register more than one physical
+// hotel/restaurant. Deliberately minimal MVP scope: only Room can be tagged
+// to a Property (optional FK, defaults to unassigned so every existing
+// single-property org keeps working with zero changes). RoomType,
+// Reservation, PosTable, InventoryItem/Warehouse, and Finance are NOT
+// property-scoped yet — that would mean touching almost every module built
+// in Phases 4-13, which is out of scope for this pass. This ships a real,
+// usable property registry + room assignment + filtering, not a full
+// property-partitioned rewrite of the platform.
+enum PropertyType {
+  HOTEL
+  RESTAURANT
+  BOTH
+}
+
+model Property {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  address        String?
+  type           PropertyType @default(HOTEL)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  rooms        Room[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("properties")
+}
+
 model RoomType {
   id             String   @id @default(cuid())
   organizationId String
@@ -319,6 +362,7 @@ model Room {
   id             String     @id @default(cuid())
   organizationId String
   roomTypeId     String
+  propertyId     String?
   number         String
   floor          String?
   status         RoomStatus @default(AVAILABLE)
@@ -327,12 +371,14 @@ model Room {
 
   organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   roomType           RoomType            @relation(fields: [roomTypeId], references: [id])
+  property           Property?           @relation(fields: [propertyId], references: [id])
   reservations       Reservation[]
   housekeepingTasks  HousekeepingTask[]
   maintenanceTickets MaintenanceTicket[]
 
   @@unique([organizationId, number])
   @@index([organizationId])
+  @@index([propertyId])
   @@map("rooms")
 }
 
@@ -344,6 +390,9 @@ model Guest {
   phone           String?
   idProofType     String?
   idProofNumber   String?
+  // Only relevant for a B2B guest claiming input tax credit — most guests
+  // won't have one. See InvoiceLineItem's GST fields (Phase 14).
+  gstin           String?
   loyaltyPoints   Int      @default(0)
   blacklisted     Boolean  @default(false)
   blacklistReason String?
@@ -427,12 +476,18 @@ model Invoice {
 }
 
 model InvoiceLineItem {
-  id          String  @id @default(cuid())
-  invoiceId   String
-  description String
-  quantity    Int     @default(1)
-  unitPrice   Decimal @db.Decimal(10, 2)
-  amount      Decimal @db.Decimal(10, 2)
+  id             String  @id @default(cuid())
+  invoiceId      String
+  description    String
+  quantity       Int     @default(1)
+  unitPrice      Decimal @db.Decimal(10, 2)
+  amount         Decimal @db.Decimal(10, 2)
+  // GST fields (Phase 14) — HSN/SAC code and the GST rate applied to this
+  // line, e.g. "996311" (hotel accommodation SAC) and 12.00 (%). Default 0
+  // rate means "no GST computed for this line" — true for every line item
+  // created before Phase 14 and for orgs that haven't set a default rate.
+  hsnSac         String?
+  gstRatePercent Decimal @default(0) @db.Decimal(5, 2)
 
   invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
 
@@ -614,12 +669,13 @@ model PosOrder {
   createdAt       DateTime       @default(now())
   closedAt        DateTime?
 
-  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  tables           PosOrderTable[]
-  items            PosOrderItem[]
-  payments         PosPayment[]
-  couponRedemption CouponRedemption?
-  creditNotes      CreditNote[]
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  tables            PosOrderTable[]
+  items             PosOrderItem[]
+  payments          PosPayment[]
+  couponRedemption  CouponRedemption?
+  loyaltyRedemption LoyaltyRedemption?
+  creditNotes       CreditNote[]
 
   @@index([organizationId])
   @@map("pos_orders")
@@ -1157,6 +1213,12 @@ model Expense {
   bankAccountId     String?
   expenseDate       DateTime
   journalEntryId    String?              @unique
+  // S3 object key (not a public URL — receipts are private financial
+  // documents, viewed via a short-lived signed link, see
+  // src/core/infrastructure/storage/s3-client.ts). Attaching/replacing a
+  // receipt does not touch amount/journalEntryId, so it doesn't violate the
+  // "expenses are immutable" accounting rule below.
+  receiptKey        String?
   createdAt         DateTime             @default(now())
 
   organization    Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -1222,10 +1284,11 @@ model Customer {
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
-  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  membershipTier    MembershipTier?    @relation(fields: [membershipTierId], references: [id])
-  couponRedemptions CouponRedemption[]
-  notificationLogs  NotificationLog[]
+  organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  membershipTier     MembershipTier?     @relation(fields: [membershipTierId], references: [id])
+  couponRedemptions  CouponRedemption[]
+  loyaltyRedemptions LoyaltyRedemption[]
+  notificationLogs   NotificationLog[]
 
   @@unique([organizationId, phone])
   @@index([organizationId])
@@ -1300,6 +1363,30 @@ model CouponRedemption {
   @@index([organizationId])
   @@index([couponId])
   @@map("coupon_redemptions")
+}
+
+// Loyalty redemption (Phase 14) — converts a customer's points into a POS
+// discount, mirroring CouponRedemption's shape and its "single discount
+// slot" rule: redeeming points sets PosOrder.discountAmount directly
+// (replacing, not stacking with, a coupon or manual adjustment), and
+// posOrderId is unique so points can't be redeemed twice on one order.
+// Same PMS-out-of-scope reasoning as CouponRedemption above.
+model LoyaltyRedemption {
+  id               String   @id @default(cuid())
+  organizationId   String
+  customerId       String
+  posOrderId       String   @unique
+  pointsRedeemed   Int
+  amountDiscounted Decimal  @db.Decimal(10, 2)
+  redeemedAt       DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer     Customer     @relation(fields: [customerId], references: [id])
+  posOrder     PosOrder     @relation(fields: [posOrderId], references: [id])
+
+  @@index([organizationId])
+  @@index([customerId])
+  @@map("loyalty_redemptions")
 }
 
 enum CampaignChannel {
@@ -1659,4 +1746,166 @@ model AiChatMessage {
 
   @@index([organizationId, userId, createdAt])
   @@map("ai_chat_messages")
+}
+
+// ---------------------------------------------------------------------
+// Phase 13 — Payroll & Attendance. A Member only gets payroll data once
+// explicitly turned into an Employee (1:1) — not every org member is
+// necessarily paid staff (e.g. the Owner). Attendance is marked manually per
+// employee per day (no clock-in/out or biometric integration in scope).
+// Payslip pay math (see src/features/payroll/data/payroll-math.ts) is one
+// reasonable default, not a statutory/tax-table payroll engine.
+// ---------------------------------------------------------------------
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+}
+
+enum PayType {
+  HOURLY
+  MONTHLY
+}
+
+enum EmployeeStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model Employee {
+  id             String         @id @default(cuid())
+  organizationId String
+  memberId       String         @unique
+  employeeCode   String
+  jobTitle       String
+  department     String?
+  employmentType EmploymentType @default(FULL_TIME)
+  payType        PayType        @default(MONTHLY)
+  payRate        Decimal        @db.Decimal(10, 2)
+  hireDate       DateTime       @db.Date
+  status         EmployeeStatus @default(ACTIVE)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  member       Member             @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  shifts       ShiftAssignment[]
+  attendance   AttendanceRecord[]
+  payslips     Payslip[]
+
+  @@unique([organizationId, employeeCode])
+  @@index([organizationId])
+  @@map("employees")
+}
+
+model ShiftTemplate {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  startTime      String
+  endTime        String
+  createdAt      DateTime @default(now())
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assignments  ShiftAssignment[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("shift_templates")
+}
+
+model ShiftAssignment {
+  id              String   @id @default(cuid())
+  organizationId  String
+  employeeId      String
+  shiftTemplateId String
+  date            DateTime @db.Date
+  createdAt       DateTime @default(now())
+
+  organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employee      Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  shiftTemplate ShiftTemplate @relation(fields: [shiftTemplateId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, date])
+  @@index([organizationId, date])
+  @@map("shift_assignments")
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+  HALF_DAY
+  ON_LEAVE
+}
+
+model AttendanceRecord {
+  id             String           @id @default(cuid())
+  organizationId String
+  employeeId     String
+  date           DateTime         @db.Date
+  status         AttendanceStatus
+  notes          String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employee     Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, date])
+  @@index([organizationId, date])
+  @@map("attendance_records")
+}
+
+enum PayrollRunStatus {
+  DRAFT
+  FINALIZED
+}
+
+model PayrollRun {
+  id             String           @id @default(cuid())
+  organizationId String
+  periodStart    DateTime         @db.Date
+  periodEnd      DateTime         @db.Date
+  status         PayrollRunStatus @default(DRAFT)
+  createdAt      DateTime         @default(now())
+  finalizedAt    DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  payslips     Payslip[]
+
+  @@unique([organizationId, periodStart, periodEnd])
+  @@index([organizationId])
+  @@map("payroll_runs")
+}
+
+enum PayslipStatus {
+  UNPAID
+  PAID
+}
+
+model Payslip {
+  id             String        @id @default(cuid())
+  organizationId String
+  payrollRunId   String
+  employeeId     String
+  daysPresent    Int
+  daysAbsent     Int
+  daysOnLeave    Int
+  hoursWorked    Decimal?      @db.Decimal(6, 2)
+  basicPay       Decimal       @db.Decimal(10, 2)
+  deductions     Decimal       @default(0) @db.Decimal(10, 2)
+  netPay         Decimal       @db.Decimal(10, 2)
+  status         PayslipStatus @default(UNPAID)
+  paidAt         DateTime?
+  createdAt      DateTime      @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  payrollRun   PayrollRun   @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
+  employee     Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([payrollRunId, employeeId])
+  @@index([organizationId])
+  @@map("payslips")
 }

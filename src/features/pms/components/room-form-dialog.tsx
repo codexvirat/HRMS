@@ -26,7 +26,13 @@ import type { ActionResult } from '../actions/action-result';
 
 const initialState: ActionResult | null = null;
 
-export function RoomFormDialog({ roomTypes }: { roomTypes: { id: string; name: string }[] }) {
+export function RoomFormDialog({
+  roomTypes,
+  properties,
+}: {
+  roomTypes: { id: string; name: string }[];
+  properties: { id: string; name: string }[];
+}) {
   const [open, setOpen] = useState(false);
   const [state, formAction, pending] = useActionState(createRoom, initialState);
 
@@ -62,6 +68,23 @@ export function RoomFormDialog({ roomTypes }: { roomTypes: { id: string; name: s
               <p className="text-destructive text-xs">{state.fieldErrors.roomTypeId[0]}</p>
             )}
           </div>
+          {properties.length > 0 && (
+            <div className="grid gap-1.5">
+              <Label htmlFor="room-property">Property (optional)</Label>
+              <Select name="propertyId">
+                <SelectTrigger id="room-property" className="w-full">
+                  <SelectValue placeholder="Unassigned" />
+                </SelectTrigger>
+                <SelectContent>
+                  {properties.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-4">
             <div className="grid gap-1.5">
               <Label htmlFor="room-number">Room number</Label>

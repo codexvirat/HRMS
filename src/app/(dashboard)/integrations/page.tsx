@@ -62,6 +62,15 @@ export default function IntegrationsOverviewPage() {
       configured: true,
       detail: 'Authenticated with the same API keys issued under Admin.',
     },
+    {
+      title: 'File storage (S3)',
+      description: 'Receipt uploads on Finance expenses, stored in your own S3-compatible bucket.',
+      href: '/finance/expenses',
+      configured: status.s3,
+      detail: status.s3
+        ? 'Configured — receipt uploads are enabled on expenses.'
+        : 'Not configured — set S3_ENDPOINT/S3_REGION/S3_BUCKET/credentials to enable receipt uploads.',
+    },
   ];
 
   return (

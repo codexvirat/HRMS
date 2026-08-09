@@ -15,6 +15,10 @@ import {
 } from '@/components/ui/select';
 
 import { redeemCoupon, type RedeemCouponResult } from '@/features/crm/actions/coupon.action';
+import {
+  redeemLoyaltyPoints,
+  type RedeemLoyaltyPointsResult,
+} from '@/features/crm/actions/loyalty-redemption.action';
 
 import { cancelOrder } from '../actions/order.action';
 import { applyCheckoutAdjustments, recordPayment } from '../actions/checkout.action';
@@ -23,6 +27,7 @@ import type { OrderTotals } from '../data/orders';
 
 const initialState: ActionResult | null = null;
 const couponInitialState: RedeemCouponResult | null = null;
+const loyaltyInitialState: RedeemLoyaltyPointsResult | null = null;
 
 export function CheckoutPanel({
   orderId,
@@ -30,17 +35,25 @@ export function CheckoutPanel({
   discountAmount,
   tipAmount,
   taxAmount,
+  customerLoyaltyPoints,
 }: {
   orderId: string;
   totals: OrderTotals;
   discountAmount: number;
   tipAmount: number;
   taxAmount: number;
+  customerLoyaltyPoints: number | null;
 }) {
   const couponAction = redeemCoupon.bind(null, orderId);
   const [couponState, couponFormAction, couponPending] = useActionState(
     couponAction,
     couponInitialState,
+  );
+
+  const loyaltyAction = redeemLoyaltyPoints.bind(null, orderId);
+  const [loyaltyState, loyaltyFormAction, loyaltyPending] = useActionState(
+    loyaltyAction,
+    loyaltyInitialState,
   );
 
   const adjustAction = applyCheckoutAdjustments.bind(null, orderId);
@@ -120,6 +133,42 @@ export function CheckoutPanel({
           </p>
         )}
       </form>
+
+      {customerLoyaltyPoints !== null && (
+        <form action={loyaltyFormAction} className="grid gap-2">
+          <p className="text-sm font-medium">
+            Redeem loyalty points ({customerLoyaltyPoints} available)
+          </p>
+          <div className="flex items-end gap-3">
+            <div className="grid flex-1 gap-1.5">
+              <Label htmlFor="loyaltyPoints" className="sr-only">
+                Points to redeem
+              </Label>
+              <Input
+                id="loyaltyPoints"
+                name="points"
+                type="number"
+                min="1"
+                max={customerLoyaltyPoints}
+                placeholder="e.g. 50"
+              />
+            </div>
+            <Button
+              type="submit"
+              variant="outline"
+              disabled={loyaltyPending || customerLoyaltyPoints <= 0}
+            >
+              {loyaltyPending ? 'Redeeming...' : 'Redeem'}
+            </Button>
+          </div>
+          {loyaltyState?.error && <p className="text-destructive text-sm">{loyaltyState.error}</p>}
+          {loyaltyState?.success && loyaltyState.discountAmount !== undefined && (
+            <p className="text-sm text-emerald-600 dark:text-emerald-400">
+              Points redeemed: -${loyaltyState.discountAmount.toFixed(2)}
+            </p>
+          )}
+        </form>
+      )}
 
       <form action={adjustFormAction} className="grid gap-3">
         <p className="text-sm font-medium">Adjustments</p>

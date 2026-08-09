@@ -90,7 +90,7 @@ export class ResendEmailProvider implements NotificationProvider {
         body: JSON.stringify({
           from: this.fromEmail,
           to: [message.recipient],
-          subject: 'A message from your hotel/restaurant',
+          subject: message.subject ?? 'A message from your hotel/restaurant',
           text: message.message,
         }),
       });

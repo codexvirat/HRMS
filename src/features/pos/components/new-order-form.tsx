@@ -1,7 +1,8 @@
 'use client';
 
-import { useActionState, useEffect, useState } from 'react';
+import { useActionState, useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -11,6 +12,8 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Textarea } from '@/components/ui/textarea';
 
 import { createOrder, type CreateOrderResult } from '../actions/order.action';
+import { queueOfflineOrder } from '../offline/order-queue';
+import { orderSchema } from '../schemas/order.schema';
 
 const initialState: CreateOrderResult | null = null;
 
@@ -28,6 +31,12 @@ export function NewOrderForm({
   const router = useRouter();
   const [state, formAction, pending] = useActionState(createOrder, initialState);
   const [type, setType] = useState<'DINE_IN' | 'TAKEAWAY' | 'DELIVERY'>('DINE_IN');
+  const [savingOffline, setSavingOffline] = useState(false);
+  // Bumped after a successful offline save to remount the whole form —
+  // native form.reset() doesn't clear Checkbox/RadioGroup's own React
+  // state (they aren't plain <input>s under the hood), so without this the
+  // previously-checked table stayed visibly checked after "reset".
+  const [formKey, setFormKey] = useState(0);
 
   useEffect(() => {
     if (state?.success && state.orderId) {
@@ -35,8 +44,54 @@ export function NewOrderForm({
     }
   }, [state, router]);
 
+  // No network to reach the Server Action, so this order can't be created
+  // now — queue it in IndexedDB instead (see offline/order-queue.ts) and
+  // sync automatically once back online (OfflineOrderSync, mounted in
+  // pos/layout.tsx). Only "create a new order" is offline-capable; adding
+  // items/checkout still need a live connection.
+  //
+  // Deliberately does NOT router.push() anywhere after queueing: App
+  // Router client-side navigation still needs a network round-trip for the
+  // destination route's RSC payload, so redirecting here would itself fail
+  // offline (confirmed by testing against a real offline browser context —
+  // it surfaced the browser's own network-error page instead of the
+  // success toast). Staying put and resetting the form is what actually
+  // works with no network at all.
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    if (typeof navigator === 'undefined' || navigator.onLine) return;
+    event.preventDefault();
+
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    const parsed = orderSchema.safeParse({
+      type: formData.get('type'),
+      tableIds: formData.getAll('tableIds'),
+      customerName: formData.get('customerName') ?? '',
+      customerPhone: formData.get('customerPhone') ?? '',
+      deliveryAddress: formData.get('deliveryAddress') ?? '',
+      notes: formData.get('notes') ?? '',
+    });
+    if (!parsed.success) {
+      toast.error(parsed.error.issues[0]?.message ?? 'Please fix the errors below.');
+      return;
+    }
+
+    setSavingOffline(true);
+    try {
+      await queueOfflineOrder(parsed.data);
+      toast.success('Saved offline — this order will sync automatically once you reconnect.');
+      form.reset();
+      setType('DINE_IN');
+      setFormKey((k) => k + 1);
+    } catch {
+      toast.error('Could not save this order offline on this device.');
+    } finally {
+      setSavingOffline(false);
+    }
+  }
+
   return (
-    <form action={formAction} className="grid max-w-lg gap-4">
+    <form key={formKey} action={formAction} onSubmit={handleSubmit} className="grid max-w-lg gap-4">
       <div className="grid gap-1.5">
         <Label>Order type</Label>
         <RadioGroup
@@ -114,8 +169,8 @@ export function NewOrderForm({
 
       {state?.error && <p className="text-destructive text-sm">{state.error}</p>}
 
-      <Button type="submit" disabled={pending}>
-        {pending ? 'Creating...' : 'Create order'}
+      <Button type="submit" disabled={pending || savingOffline}>
+        {pending ? 'Creating...' : savingOffline ? 'Saving offline...' : 'Create order'}
       </Button>
     </form>
   );

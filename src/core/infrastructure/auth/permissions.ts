@@ -17,6 +17,7 @@ const statement = {
   crm: ['view', 'manage'],
   reports: ['view'],
   settings: ['manage'],
+  payroll: ['view', 'manage'],
 } as const;
 
 export const ac = createAccessControl(statement);
@@ -34,6 +35,7 @@ export const ownerRole = ac.newRole({
   crm: ['view', 'manage'],
   reports: ['view'],
   settings: ['manage'],
+  payroll: ['view', 'manage'],
 });
 
 export const adminRole = ac.newRole({
@@ -50,6 +52,8 @@ export const adminRole = ac.newRole({
   reports: ['view'],
   // Phase 10 (Admin): org Settings page is owner/admin-only, gated on this.
   settings: ['manage'],
+  // Phase 13 (Payroll): salary/HR data is owner/admin-only, no view-only tier.
+  payroll: ['view', 'manage'],
 });
 
 export const managerRole = ac.newRole({
@@ -65,6 +69,7 @@ export const managerRole = ac.newRole({
   crm: ['view', 'manage'],
   reports: ['view'],
   settings: [],
+  payroll: [],
 });
 
 export const staffRole = ac.newRole({
@@ -80,4 +85,5 @@ export const staffRole = ac.newRole({
   crm: ['view'],
   reports: [],
   settings: [],
+  payroll: [],
 });

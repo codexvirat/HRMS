@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { requireActiveOrganizationId } from '@/core/infrastructure/auth/session';
+import { getCustomerByPhone } from '@/features/crm/data/customers';
 import { AddOrderItemForm } from '@/features/pos/components/add-order-item-form';
 import { CheckoutPanel } from '@/features/pos/components/checkout-panel';
 import { OrderItemStatusBadge } from '@/features/pos/components/order-item-status-badge';
@@ -30,6 +31,10 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
   if (!order) {
     notFound();
   }
+
+  const customer = order.customerPhone
+    ? await getCustomerByPhone(organizationId, order.customerPhone)
+    : null;
 
   const totals = computeOrderTotals(order);
   const tableNames = order.tables.map((t) => t.table.name).join(', ');
@@ -103,6 +108,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
               discountAmount={Number(order.discountAmount)}
               tipAmount={Number(order.tipAmount)}
               taxAmount={Number(order.taxAmount)}
+              customerLoyaltyPoints={customer?.loyaltyPoints ?? null}
             />
           </CardContent>
         </Card>

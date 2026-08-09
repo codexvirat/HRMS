@@ -20,11 +20,11 @@ export async function getRoomTypeOptions(organizationId: string) {
   return roomTypes.map((rt) => ({ ...rt, baseRate: Number(rt.baseRate) }));
 }
 
-export function getRooms(organizationId: string) {
+export function getRooms(organizationId: string, propertyId?: string) {
   return prisma.room.findMany({
-    where: { organizationId },
+    where: { organizationId, ...(propertyId ? { propertyId } : {}) },
     orderBy: [{ floor: 'asc' }, { number: 'asc' }],
-    include: { roomType: { select: { name: true } } },
+    include: { roomType: { select: { name: true } }, property: { select: { name: true } } },
   });
 }
 

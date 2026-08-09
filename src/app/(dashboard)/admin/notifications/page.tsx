@@ -6,9 +6,11 @@ import { requireActiveOrganizationId, requireSession } from '@/core/infrastructu
 import {
   MarkAllReadButton,
   MarkReadButton,
+  SendAlertEmailButton,
 } from '@/features/admin/components/notification-actions';
 import { getNotifications, getSystemNotifications } from '@/features/admin/data/notifications';
 import { parseNotificationFilter } from '@/features/admin/schemas/notification-filter.schema';
+import { isEmailConfigured } from '@/features/integrations/data/config-status';
 
 export default async function NotificationsPage({
   searchParams,
@@ -31,7 +33,10 @@ export default async function NotificationsPage({
     <div className="grid gap-8">
       {systemNotifications.length > 0 && (
         <div className="grid gap-3">
-          <h2 className="text-lg font-medium">Needs attention</h2>
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-medium">Needs attention</h2>
+            {isEmailConfigured() && <SendAlertEmailButton />}
+          </div>
           <div className="grid gap-3 sm:grid-cols-2">
             {systemNotifications.map((notification) => (
               <Card key={notification.id}>
@@ -45,6 +50,17 @@ export default async function NotificationsPage({
               </Card>
             ))}
           </div>
+          {isEmailConfigured() ? (
+            <p className="text-muted-foreground text-xs">
+              To send these automatically on a schedule, have an external scheduler (e.g. a daily
+              cron job) call <code>POST /api/v1/alerts/dispatch</code> with an API key from Admin →
+              API Keys.
+            </p>
+          ) : (
+            <p className="text-muted-foreground text-xs">
+              Email isn&apos;t configured — see Integrations to enable alert emails.
+            </p>
+          )}
         </div>
       )}
 

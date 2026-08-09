@@ -14,6 +14,8 @@ export interface NotificationMessage {
   channel: CampaignChannel;
   recipient: string;
   message: string;
+  /** EMAIL only — falls back to a generic subject when omitted (see ResendEmailProvider). */
+  subject?: string;
 }
 
 export interface NotificationDispatchResult {

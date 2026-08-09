@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { requireActiveOrganizationId } from '@/core/infrastructure/auth/session';
 import { getBankAccounts } from '@/features/finance/data/bank-accounts';
@@ -83,13 +84,29 @@ export default async function ReservationDetailPage({
 
       {reservation.invoice && (
         <Card>
-          <CardHeader>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0">
             <CardTitle>
               Invoice {reservation.invoice.invoiceNumber}
               <Badge variant="secondary" className="ml-2">
                 {reservation.invoice.status}
               </Badge>
             </CardTitle>
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                render={<a href={`/api/pms/invoices/${reservation.invoice.id}/pdf`} />}
+              >
+                Download PDF
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                render={<a href={`/api/pms/invoices/${reservation.invoice.id}/gst-einvoice`} />}
+              >
+                GST e-invoice (JSON)
+              </Button>
+            </div>
           </CardHeader>
           <CardContent className="grid gap-2 text-sm">
             {reservation.invoice.lineItems.map((item) => (
@@ -100,10 +117,21 @@ export default async function ReservationDetailPage({
                 <span>${Number(item.amount).toFixed(2)}</span>
               </div>
             ))}
+            {Number(reservation.invoice.taxTotal) > 0 && (
+              <div className="flex justify-between text-xs">
+                <span className="text-muted-foreground">GST</span>
+                <span>${Number(reservation.invoice.taxTotal).toFixed(2)}</span>
+              </div>
+            )}
             <div className="mt-2 flex justify-between border-t pt-2 font-medium">
               <span>Total</span>
               <span>${invoiceTotal.toFixed(2)}</span>
             </div>
+            <p className="text-muted-foreground text-xs">
+              The GST e-invoice export is the request payload for your GSP — generating a signed
+              IRN/QR needs a GSP account, which isn&apos;t connected (same as Zoho Books under
+              Integrations).
+            </p>
 
             {reservation.invoice.payments.length > 0 && (
               <div className="mt-2 grid gap-1 border-t pt-2">

@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 
 import { requireActiveOrganizationId } from '@/core/infrastructure/auth/session';
 import { prisma } from '@/core/infrastructure/db/prisma';
+import { isS3Configured, uploadObject } from '@/core/infrastructure/storage/s3-client';
 
 import { SYSTEM_ACCOUNT_CODES } from '../data/accounts';
 import { expenseSchema } from '../schemas/expense.schema';
@@ -73,6 +74,21 @@ export async function createExpense(
     if (!bankAccount) return { success: false, error: 'Bank account not found.' };
   }
 
+  const receiptFile = formData.get('receipt');
+  let receiptKey: string | null = null;
+  if (receiptFile instanceof File && receiptFile.size > 0) {
+    if (!isS3Configured()) {
+      return { success: false, error: 'File storage is not configured — see Integrations.' };
+    }
+    const buffer = Buffer.from(await receiptFile.arrayBuffer());
+    receiptKey = await uploadObject(
+      `expenses/${organizationId}`,
+      receiptFile.name,
+      buffer,
+      receiptFile.type || 'application/octet-stream',
+    );
+  }
+
   const totalOutflow = parsed.data.amount + parsed.data.taxAmount;
   const expenseDate = new Date(parsed.data.expenseDate);
 
@@ -117,6 +133,7 @@ export async function createExpense(
         bankAccountId: parsed.data.bankAccountId || null,
         expenseDate,
         journalEntryId: entry.id,
+        receiptKey,
       },
     });
   });
@@ -124,4 +141,45 @@ export async function createExpense(
   revalidatePath('/finance/expenses');
   revalidatePath('/finance');
   return { success: true, expenseId: expense.id };
+}
+
+/**
+ * Attaches (or replaces) a receipt on an already-recorded expense — a bill
+ * that lands in the inbox after the expense was logged is the common case.
+ * Only touches receiptKey, never amount/journalEntryId, so it doesn't
+ * violate the "expenses are immutable" accounting rule above.
+ */
+export async function attachExpenseReceipt(
+  expenseId: string,
+  _prev: ActionResult | null,
+  formData: FormData,
+): Promise<ActionResult> {
+  const organizationId = await requireActiveOrganizationId();
+
+  if (!isS3Configured()) {
+    return { success: false, error: 'File storage is not configured — see Integrations.' };
+  }
+
+  const expense = await prisma.expense.findFirst({ where: { id: expenseId, organizationId } });
+  if (!expense) {
+    return { success: false, error: 'Expense not found.' };
+  }
+
+  const receiptFile = formData.get('receipt');
+  if (!(receiptFile instanceof File) || receiptFile.size === 0) {
+    return { success: false, error: 'Choose a file to upload.' };
+  }
+
+  const buffer = Buffer.from(await receiptFile.arrayBuffer());
+  const receiptKey = await uploadObject(
+    `expenses/${organizationId}`,
+    receiptFile.name,
+    buffer,
+    receiptFile.type || 'application/octet-stream',
+  );
+
+  await prisma.expense.update({ where: { id: expenseId }, data: { receiptKey } });
+
+  revalidatePath('/finance/expenses');
+  return { success: true };
 }

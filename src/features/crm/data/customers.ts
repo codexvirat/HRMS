@@ -35,12 +35,22 @@ export function getCustomerById(organizationId: string, customerId: string) {
         orderBy: { redeemedAt: 'desc' },
         include: { coupon: { select: { code: true } } },
       },
+      loyaltyRedemptions: {
+        orderBy: { redeemedAt: 'desc' },
+      },
       notificationLogs: {
         orderBy: { createdAt: 'desc' },
         take: 20,
         include: { campaign: { select: { name: true } } },
       },
     },
+  });
+}
+
+export function getCustomerByPhone(organizationId: string, phone: string) {
+  return prisma.customer.findFirst({
+    where: { organizationId, phone },
+    select: { id: true, loyaltyPoints: true },
   });
 }
 
