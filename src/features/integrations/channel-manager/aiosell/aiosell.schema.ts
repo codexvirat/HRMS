@@ -42,3 +42,149 @@ export function redactCredentials(credentials: Partial<AiosellCredentials>) {
     webhookSecret: credentials.webhookSecret ? '••••' : undefined,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Inbound: reservation webhook (Aiosell → PMS)
+//
+// Deliberately lenient: every object is `.loose()` (zod 4's passthrough) so
+// unknown fields survive into the stored raw payload, and only action,
+// hotelCode and bookingId are required. Everything else is validated where
+// it's used (the mapper), so a surprising-but-harmless payload doesn't get
+// rejected wholesale.
+// TODO(aiosell §9.5): confirm exact `guest` field names and the `prices[]`
+// date field against a real sandbox payload (keep it in __fixtures__/).
+// ---------------------------------------------------------------------------
+
+const optionalString = z
+  .union([z.string(), z.number()])
+  .transform((v) => String(v).trim())
+  .optional()
+  .nullable();
+
+const optionalNumber = z
+  .union([z.number(), z.string()])
+  .transform((v) => (v === '' ? undefined : Number(v)))
+  .pipe(z.number().finite().optional())
+  .optional()
+  .nullable();
+
+const lenientBoolean = z
+  .union([z.boolean(), z.string(), z.number()])
+  .transform((v) => v === true || v === 1 || String(v).toLowerCase() === 'true' || v === '1')
+  .optional()
+  .nullable();
+
+export const aiosellActionSchema = z
+  .string()
+  .transform((v) => v.trim().toLowerCase())
+  .pipe(z.enum(['book', 'modify', 'cancel']));
+
+export type AiosellAction = z.infer<typeof aiosellActionSchema>;
+
+export const aiosellAmountSchema = z
+  .object({
+    amountBeforeTax: optionalNumber,
+    tax: optionalNumber,
+    amountAfterTax: optionalNumber,
+    currency: optionalString,
+  })
+  .loose();
+
+export const aiosellGuestSchema = z
+  .object({
+    firstName: optionalString,
+    lastName: optionalString,
+    email: optionalString,
+    phone: optionalString,
+  })
+  .loose();
+
+export const aiosellPriceSchema = z
+  .object({
+    date: optionalString,
+    sellRate: optionalNumber,
+  })
+  .loose();
+
+export const aiosellRoomSchema = z
+  .object({
+    roomCode: optionalString,
+    rateplanCode: optionalString,
+    guestName: optionalString,
+    occupancy: z
+      .object({ adults: optionalNumber, children: optionalNumber })
+      .loose()
+      .optional()
+      .nullable(),
+    prices: z.array(aiosellPriceSchema).optional().nullable(),
+  })
+  .loose();
+
+export const aiosellReservationWebhookSchema = z
+  .object({
+    action: aiosellActionSchema,
+    hotelCode: z
+      .union([z.string(), z.number()])
+      .transform((v) => String(v).trim())
+      .pipe(z.string().min(1)),
+    bookingId: z
+      .union([z.string(), z.number()])
+      .transform((v) => String(v).trim())
+      .pipe(z.string().min(1)),
+    channel: optionalString,
+    cmBookingId: optionalString,
+    bookedOn: optionalString,
+    checkin: optionalString,
+    checkout: optionalString,
+    segment: optionalString,
+    specialRequests: optionalString,
+    pah: lenientBoolean,
+    amount: aiosellAmountSchema.optional().nullable(),
+    guest: aiosellGuestSchema.optional().nullable(),
+    rooms: z.array(aiosellRoomSchema).optional().nullable(),
+  })
+  .loose();
+
+export type AiosellReservationWebhook = z.infer<typeof aiosellReservationWebhookSchema>;
+export type AiosellRoom = z.infer<typeof aiosellRoomSchema>;
+
+/** The exact acknowledgement bodies Aiosell expects back from the webhook. */
+export const AIOSELL_ACK_MESSAGES: Record<AiosellAction, string> = {
+  book: 'Reservation Updated Successfully',
+  modify: 'Reservation Modified Successfully',
+  cancel: 'Reservation Cancelled Successfully',
+};
+
+// ---------------------------------------------------------------------------
+// Outbound: PMS → Aiosell payloads
+// ---------------------------------------------------------------------------
+
+export interface AiosellInventoryUpdate {
+  startDate: string;
+  endDate: string;
+  rooms: { roomCode: string; available: number }[];
+}
+
+export interface AiosellInventoryPush {
+  hotelCode: string;
+  updates: AiosellInventoryUpdate[];
+}
+
+export interface AiosellRateUpdate {
+  startDate: string;
+  endDate: string;
+  rates: { roomCode: string; rateplanCode: string; rate: number }[];
+}
+
+export interface AiosellRatesPush {
+  hotelCode: string;
+  updates: AiosellRateUpdate[];
+}
+
+export interface AiosellNoShowPush {
+  hotelId: string;
+  bookingId: string;
+  partner: string;
+}
+
+export type AiosellDataType = 'reservation' | 'inventory' | 'rates';

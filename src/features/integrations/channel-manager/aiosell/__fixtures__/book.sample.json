@@ -1,0 +1,38 @@
+{
+  "action": "book",
+  "hotelCode": "SANDBOX-PMS",
+  "channel": "MakeMyTrip",
+  "bookingId": "MMT-0001",
+  "cmBookingId": "AIO-778899",
+  "bookedOn": "2026-12-18 14:05:00",
+  "checkin": "2026-12-20",
+  "checkout": "2026-12-22",
+  "segment": "OTA",
+  "specialRequests": "Late check-in",
+  "pah": false,
+  "amount": {
+    "amountBeforeTax": 7200,
+    "tax": 864,
+    "amountAfterTax": 8064,
+    "currency": "INR"
+  },
+  "guest": {
+    "firstName": "Asha",
+    "lastName": "Rao",
+    "email": "Asha.Rao@example.com",
+    "phone": "+91 98765 43210",
+    "address": { "city": "Pune" }
+  },
+  "rooms": [
+    {
+      "roomCode": "DELUXE",
+      "rateplanCode": "EP",
+      "guestName": "Asha Rao",
+      "occupancy": { "adults": 2, "children": 1 },
+      "prices": [
+        { "date": "2026-12-20", "sellRate": 3500 },
+        { "date": "2026-12-21", "sellRate": 3700 }
+      ]
+    }
+  ]
+}

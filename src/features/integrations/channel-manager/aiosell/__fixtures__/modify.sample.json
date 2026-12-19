@@ -1,0 +1,24 @@
+{
+  "action": "modify",
+  "hotelCode": "SANDBOX-PMS",
+  "channel": "MakeMyTrip",
+  "bookingId": "MMT-0001",
+  "cmBookingId": "AIO-778899",
+  "checkin": "2026-12-20",
+  "checkout": "2026-12-23",
+  "pah": false,
+  "amount": { "amountBeforeTax": 10800, "tax": 1296, "amountAfterTax": 12096, "currency": "INR" },
+  "guest": { "firstName": "Asha", "lastName": "Rao", "phone": "+919876543210" },
+  "rooms": [
+    {
+      "roomCode": "DELUXE",
+      "rateplanCode": "EP",
+      "occupancy": { "adults": 2, "children": 0 },
+      "prices": [
+        { "date": "2026-12-20", "sellRate": 3600 },
+        { "date": "2026-12-21", "sellRate": 3600 },
+        { "date": "2026-12-22", "sellRate": 3600 }
+      ]
+    }
+  ]
+}
