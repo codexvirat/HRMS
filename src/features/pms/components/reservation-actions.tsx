@@ -9,14 +9,18 @@ import {
   cancelReservation,
   checkInReservation,
   checkOutReservation,
+  markNoShow,
 } from '../actions/reservation.action';
 
 export function ReservationActions({
   reservationId,
   status,
+  canMarkNoShow = false,
 }: {
   reservationId: string;
   status: string;
+  /** Confirmed and the arrival date has come. */
+  canMarkNoShow?: boolean;
 }) {
   const [pending, startTransition] = useTransition();
 
@@ -38,6 +42,11 @@ export function ReservationActions({
         <Button variant="outline" onClick={() => run(cancelReservation)} disabled={pending}>
           Cancel reservation
         </Button>
+        {canMarkNoShow && (
+          <Button variant="outline" onClick={() => run(markNoShow)} disabled={pending}>
+            Mark no-show
+          </Button>
+        )}
       </div>
     );
   }

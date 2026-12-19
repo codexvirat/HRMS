@@ -4,9 +4,12 @@ import { INVENTORY_HOLDING_STATUSES, type PrismaClientOrTx } from './availabilit
 
 const ACTIVE_STATUSES = INVENTORY_HOLDING_STATUSES;
 
-export function getReservations(organizationId: string) {
+export function getReservations(
+  organizationId: string,
+  filters: { needsAttention?: boolean } = {},
+) {
   return prisma.reservation.findMany({
-    where: { organizationId },
+    where: { organizationId, ...(filters.needsAttention ? { needsAttention: true } : {}) },
     orderBy: { checkInDate: 'desc' },
     include: {
       guest: { select: { id: true, name: true } },

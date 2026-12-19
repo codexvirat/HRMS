@@ -14,6 +14,8 @@ import {
 } from '@/features/integrations/channel-manager/sync';
 
 import { bookReservation } from '../data/book-reservation';
+import { withRoomTypeLock } from '../data/booking-lock';
+import { getAvailableRooms } from '../data/reservations';
 import { computeStayTotal, toDateOnly } from '../data/pricing';
 import { computeGstAmount } from '../data/gst-math';
 import { reservationSchema } from '../schemas/reservation.schema';
@@ -338,5 +340,66 @@ export async function markNoShow(reservationId: string): Promise<ActionResult> {
   revalidatePath(`/pms/reservations/${reservationId}`);
   revalidatePath('/pms/reservations');
   revalidatePath('/dashboard');
+  return { success: true };
+}
+
+/**
+ * Assigns (or changes) the room number on a confirmed reservation — OTA
+ * bookings arrive per room type with no room. Runs under the room type's
+ * lock and re-checks the room is free for the whole stay. Inventory per
+ * type doesn't change, so nothing is pushed to the channel manager.
+ */
+export async function assignRoom(reservationId: string, roomId: string): Promise<ActionResult> {
+  const organizationId = await requireActiveOrganizationId();
+
+  const reservation = await prisma.reservation.findFirst({
+    where: { id: reservationId, organizationId },
+  });
+  if (!reservation) {
+    return { success: false, error: 'Reservation not found.' };
+  }
+  if (reservation.status !== 'CONFIRMED') {
+    return { success: false, error: 'Rooms can only be assigned to confirmed reservations.' };
+  }
+
+  const assigned = await withRoomTypeLock(organizationId, reservation.roomTypeId, async (tx) => {
+    const freeRooms = await getAvailableRooms(
+      organizationId,
+      reservation.roomTypeId,
+      reservation.checkInDate,
+      reservation.checkOutDate,
+      reservation.id,
+      tx,
+    );
+    if (!freeRooms.some((room) => room.id === roomId)) return false;
+    const { count } = await tx.reservation.updateMany({
+      where: { id: reservation.id, status: 'CONFIRMED' },
+      data: { roomId },
+    });
+    return count > 0;
+  });
+  if (!assigned) {
+    return { success: false, error: 'That room is not free for this stay. Pick another.' };
+  }
+
+  revalidatePath(`/pms/reservations/${reservationId}`);
+  revalidatePath('/pms/reservations');
+  return { success: true };
+}
+
+/** Clears the "Needs attention" flag once a human has dealt with it. */
+export async function clearAttention(reservationId: string): Promise<ActionResult> {
+  const organizationId = await requireActiveOrganizationId();
+
+  const { count } = await prisma.reservation.updateMany({
+    where: { id: reservationId, organizationId },
+    data: { needsAttention: false, attentionReason: null },
+  });
+  if (count === 0) {
+    return { success: false, error: 'Reservation not found.' };
+  }
+
+  revalidatePath(`/pms/reservations/${reservationId}`);
+  revalidatePath('/pms/reservations');
   return { success: true };
 }

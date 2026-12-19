@@ -6,7 +6,11 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { requireActiveOrganizationId } from '@/core/infrastructure/auth/session';
 import { getBankAccounts } from '@/features/finance/data/bank-accounts';
-import { getReservationById } from '@/features/pms/data/reservations';
+import { getAvailableRooms, getReservationById } from '@/features/pms/data/reservations';
+import { toDateOnly } from '@/features/pms/data/stay-dates';
+import { AssignRoomForm } from '@/features/pms/components/assign-room-form';
+import { AttentionBanner } from '@/features/pms/components/attention-banner';
+import { ReservationSourceBadge } from '@/features/pms/components/reservation-source-badge';
 import { GuestFeedbackForm } from '@/features/pms/components/guest-feedback-form';
 import { RecordPaymentDialog } from '@/features/pms/components/record-payment-dialog';
 import { ReservationActions } from '@/features/pms/components/reservation-actions';
@@ -28,6 +32,21 @@ export default async function ReservationDetailPage({
     notFound();
   }
 
+  const isConfirmed = reservation.status === 'CONFIRMED';
+  const freeRooms = isConfirmed
+    ? await getAvailableRooms(
+        organizationId,
+        reservation.roomTypeId,
+        reservation.checkInDate,
+        reservation.checkOutDate,
+        reservation.id,
+      )
+    : [];
+  const canMarkNoShow =
+    isConfirmed && toDateOnly(reservation.checkInDate) <= toDateOnly(new Date());
+  const money = (value: unknown) =>
+    Number(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
   const invoiceTotal = reservation.invoice ? Number(reservation.invoice.total) : 0;
   const invoicePaid = reservation.invoice
     ? reservation.invoice.payments.reduce((sum, p) => sum + Number(p.amount), 0)
@@ -45,11 +64,21 @@ export default async function ReservationDetailPage({
           </h2>
           <p className="text-muted-foreground text-sm">
             {reservation.roomType.name}
-            {reservation.room ? ` · Room ${reservation.room.number}` : ''}
+            {reservation.room ? ` · Room ${reservation.room.number}` : ' · No room assigned'}
           </p>
         </div>
-        <ReservationStatusBadge status={reservation.status} />
+        <div className="flex flex-wrap justify-end gap-2">
+          <ReservationSourceBadge
+            source={reservation.source}
+            channelName={reservation.channelName}
+          />
+          <ReservationStatusBadge status={reservation.status} />
+        </div>
       </div>
+
+      {reservation.needsAttention && (
+        <AttentionBanner reservationId={reservation.id} reason={reservation.attentionReason} />
+      )}
 
       <div className="grid grid-cols-2 gap-4 text-sm">
         <div>
@@ -73,6 +102,56 @@ export default async function ReservationDetailPage({
         </div>
       </div>
 
+      {reservation.source === 'OTA' && (
+        <div className="grid grid-cols-2 gap-4 rounded-lg border p-3 text-sm">
+          <div>
+            <p className="text-muted-foreground">OTA booking id</p>
+            <p className="font-mono">{reservation.externalBookingId ?? '—'}</p>
+          </div>
+          <div>
+            <p className="text-muted-foreground">Aiosell booking id</p>
+            <p className="font-mono">{reservation.cmBookingId ?? '—'}</p>
+          </div>
+          <div>
+            <p className="text-muted-foreground">Payment</p>
+            <p>
+              {reservation.payAtHotel === true
+                ? 'Pay at hotel'
+                : reservation.payAtHotel === false
+                  ? 'Prepaid to OTA'
+                  : 'Unknown'}
+            </p>
+          </div>
+          {reservation.otaAmountAfterTax != null && (
+            <div>
+              <p className="text-muted-foreground">OTA amount (incl. tax)</p>
+              <p>
+                {money(reservation.otaAmountAfterTax)}
+                {reservation.otaTax != null && (
+                  <span className="text-muted-foreground text-xs">
+                    {' '}
+                    (tax {money(reservation.otaTax)})
+                  </span>
+                )}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {isConfirmed && (
+        <div className="grid gap-2 text-sm">
+          <p className="text-muted-foreground">
+            {reservation.room ? 'Room' : 'Assign a room before check-in'}
+          </p>
+          <AssignRoomForm
+            reservationId={reservation.id}
+            currentRoomId={reservation.roomId}
+            rooms={freeRooms.map((r) => ({ id: r.id, number: r.number }))}
+          />
+        </div>
+      )}
+
       {reservation.notes && (
         <div className="text-sm">
           <p className="text-muted-foreground">Notes</p>
@@ -80,7 +159,11 @@ export default async function ReservationDetailPage({
         </div>
       )}
 
-      <ReservationActions reservationId={reservation.id} status={reservation.status} />
+      <ReservationActions
+        reservationId={reservation.id}
+        status={reservation.status}
+        canMarkNoShow={canMarkNoShow}
+      />
 
       {reservation.invoice && (
         <Card>
