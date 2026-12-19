@@ -1,8 +1,10 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { after } from 'next/server';
 
 import { prisma } from '@/core/infrastructure/db/prisma';
+import { pushInventoryForRange } from '@/features/integrations/channel-manager/sync';
 
 import { computeStayTotal } from '../data/pricing';
 import { getRoomTypeAvailability, soldOutNights } from '../data/availability';
@@ -126,6 +128,8 @@ export async function submitPublicBooking(
       error: 'That room type is no longer available for the selected dates.',
     };
   }
+
+  after(() => pushInventoryForRange(org.id, [parsed.data.roomTypeId], checkInDate, checkOutDate));
 
   revalidatePath('/pms/reservations');
   revalidatePath('/dashboard');

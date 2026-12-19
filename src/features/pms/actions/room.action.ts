@@ -1,9 +1,11 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { after } from 'next/server';
 
 import { requireActiveOrganizationId } from '@/core/infrastructure/auth/session';
 import { prisma } from '@/core/infrastructure/db/prisma';
+import { pushInventoryForHorizon } from '@/features/integrations/channel-manager/sync';
 
 import { roomSchema } from '../schemas/room.schema';
 import type { ActionResult } from './action-result';
@@ -61,6 +63,9 @@ export async function createRoom(
     },
   });
 
+  // One more sellable room of this type → push today … +365 to the OTAs.
+  after(() => pushInventoryForHorizon(organizationId, [parsed.data.roomTypeId]));
+
   revalidatePath('/pms/rooms');
   return { success: true };
 }
@@ -81,6 +86,7 @@ export async function deleteRoom(roomId: string): Promise<ActionResult> {
   }
 
   await prisma.room.delete({ where: { id: roomId } });
+  after(() => pushInventoryForHorizon(organizationId, [room.roomTypeId]));
   revalidatePath('/pms/rooms');
   return { success: true };
 }

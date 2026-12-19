@@ -1,9 +1,13 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { after } from 'next/server';
 
 import { requireActiveOrganizationId } from '@/core/infrastructure/auth/session';
 import { prisma } from '@/core/infrastructure/db/prisma';
+import { pushRatesForRange } from '@/features/integrations/channel-manager/sync';
+
+import { addDays, toDateOnly } from '../data/stay-dates';
 
 import { rateOverrideSchema } from '../schemas/rate-override.schema';
 import type { ActionResult } from './action-result';
@@ -43,6 +47,9 @@ export async function createRateOverride(
     },
   });
 
+  const date = toDateOnly(parsed.data.date);
+  after(() => pushRatesForRange(organizationId, [parsed.data.roomTypeId], date, addDays(date, 1)));
+
   revalidatePath('/pms/rates');
   return { success: true };
 }
@@ -58,6 +65,15 @@ export async function deleteRateOverride(rateOverrideId: string): Promise<Action
   }
 
   await prisma.rateOverride.delete({ where: { id: rateOverrideId } });
+  // The date falls back to the base rate — push that.
+  after(() =>
+    pushRatesForRange(
+      organizationId,
+      [override.roomTypeId],
+      override.date,
+      addDays(override.date, 1),
+    ),
+  );
   revalidatePath('/pms/rates');
   return { success: true };
 }

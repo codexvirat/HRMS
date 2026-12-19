@@ -1,15 +1,20 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { after } from 'next/server';
 
 import { requireActiveOrganizationId } from '@/core/infrastructure/auth/session';
 import { prisma } from '@/core/infrastructure/db/prisma';
 
 import { upsertCustomerFromContact } from '@/features/crm/actions/customer-sync.action';
 import { getOrganization, parseOrgSettings } from '@/features/admin/data/org-settings';
+import {
+  pushInventoryForRange,
+  pushNoShowIfApplicable,
+} from '@/features/integrations/channel-manager/sync';
 
 import { bookReservation } from '../data/book-reservation';
-import { computeStayTotal } from '../data/pricing';
+import { computeStayTotal, toDateOnly } from '../data/pricing';
 import { computeGstAmount } from '../data/gst-math';
 import { reservationSchema } from '../schemas/reservation.schema';
 import type { ActionResult } from './action-result';
@@ -95,6 +100,11 @@ export async function createReservation(
       fieldErrors: { roomId: ['Not available for the selected dates.'] },
     };
   }
+
+  // Channel manager: after the response, never blocking or failing the booking.
+  after(() =>
+    pushInventoryForRange(organizationId, [parsed.data.roomTypeId], checkInDate, checkOutDate),
+  );
 
   revalidatePath('/pms/reservations');
   revalidatePath('/dashboard');
@@ -227,6 +237,17 @@ export async function checkOutReservation(reservationId: string): Promise<Action
     });
   }
 
+  // A checked-out stay no longer holds inventory, so an early departure
+  // frees today → original check-out on the OTAs.
+  after(() =>
+    pushInventoryForRange(
+      organizationId,
+      [reservation.roomTypeId],
+      toDateOnly(new Date()),
+      reservation.checkOutDate,
+    ),
+  );
+
   revalidatePath(`/pms/reservations/${reservationId}`);
   revalidatePath('/pms/reservations');
   revalidatePath('/pms/rooms');
@@ -258,9 +279,64 @@ export async function cancelReservation(reservationId: string): Promise<ActionRe
       : []),
   ]);
 
+  after(() =>
+    pushInventoryForRange(
+      organizationId,
+      [reservation.roomTypeId],
+      reservation.checkInDate,
+      reservation.checkOutDate,
+    ),
+  );
+
   revalidatePath(`/pms/reservations/${reservationId}`);
   revalidatePath('/pms/reservations');
   revalidatePath('/pms/rooms');
+  revalidatePath('/dashboard');
+  return { success: true };
+}
+
+/**
+ * Marks a confirmed reservation whose arrival date has come as a no-show.
+ * Frees its inventory, and for Booking.com bookings that came through the
+ * channel manager, reports the no-show to Aiosell (Booking.com uses it to
+ * waive the property's commission).
+ */
+export async function markNoShow(reservationId: string): Promise<ActionResult> {
+  const organizationId = await requireActiveOrganizationId();
+
+  const reservation = await prisma.reservation.findFirst({
+    where: { id: reservationId, organizationId },
+  });
+  if (!reservation) {
+    return { success: false, error: 'Reservation not found.' };
+  }
+  if (reservation.status !== 'CONFIRMED') {
+    return { success: false, error: 'Only confirmed reservations can be marked as no-show.' };
+  }
+  if (toDateOnly(reservation.checkInDate) > toDateOnly(new Date())) {
+    return { success: false, error: 'A reservation can only be a no-show on or after arrival.' };
+  }
+
+  const { count } = await prisma.reservation.updateMany({
+    where: { id: reservationId, status: 'CONFIRMED' },
+    data: { status: 'NO_SHOW' },
+  });
+  if (count === 0) {
+    return { success: false, error: 'This reservation was changed by someone else. Reload.' };
+  }
+
+  after(async () => {
+    await pushInventoryForRange(
+      organizationId,
+      [reservation.roomTypeId],
+      reservation.checkInDate,
+      reservation.checkOutDate,
+    );
+    await pushNoShowIfApplicable(organizationId, reservation);
+  });
+
+  revalidatePath(`/pms/reservations/${reservationId}`);
+  revalidatePath('/pms/reservations');
   revalidatePath('/dashboard');
   return { success: true };
 }

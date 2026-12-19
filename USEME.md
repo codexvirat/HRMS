@@ -278,10 +278,14 @@ whether it's live or still waiting on credentials.
   range. (Zoho Books support is listed as "not yet connected" — it needs a developer
   account with Zoho.)
 - **Printers** — register a network printer's IP address so POS can print bills/KOTs.
-- **Channel Manager** — a place to register a connection to booking sites (Booking.com,
-  Airbnb, Expedia, Agoda, Goibibo). These require an approved partnership with that
-  company before they can actually sync — until then they'll show "requires partner
-  credentials." There's also a "Manual" channel type for a hotel not using any OTA yet.
+- **Channel Manager** — connects your rooms to booking sites (MakeMyTrip, Goibibo,
+  Booking.com, Agoda…) **through Aiosell**, a channel manager. Bookings from any site
+  land in Reservations automatically and block the room everywhere else; bookings you
+  make here update every site. Setup is in
+  [§9 → Aiosell channel manager](#aiosell-channel-manager-otas). Connecting a booking
+  site _directly_ (without Aiosell) still needs a partnership with that company and
+  shows "requires partner credentials." There's also a "Manual" channel type for a hotel
+  not using any OTA yet.
 - **IoT & Devices** — a generic inbox for events from hardware like a biometric door
   lock, if that hardware is set up to send them here.
 
@@ -343,6 +347,94 @@ turns on automatically.
 | Real email campaign delivery                        | `RESEND_API_KEY`, `RESEND_FROM_EMAIL`                                               | [resend.com](https://resend.com)                         |
 | A properly conversational AI chat and narrative     | `ANTHROPIC_API_KEY`                                                                 | [console.anthropic.com](https://console.anthropic.com)   |
 | File/receipt uploads                                | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Any S3-compatible storage provider                       |
+
+### Aiosell channel manager (OTAs)
+
+Aiosell sits between this app and the booking sites (OTAs):
+
+```
+MakeMyTrip / Goibibo / Booking.com / Agoda  <-->  Aiosell  <-->  this app
+```
+
+- A booking, change or cancellation on any OTA → Aiosell → this app (instantly, via a
+  webhook). It appears in **Hotel PMS → Reservations** with an **OTA** badge.
+- Any booking, cancellation, check-out or no-show here → this app tells Aiosell how many
+  rooms of that type are still free → Aiosell updates every OTA.
+- Rate overrides you add in **PMS → Rates** are sent to Aiosell too.
+
+Nothing goes in `.env` for this — everything is set up per hotel inside the app.
+
+**One-time setup (owner/admin):**
+
+1. **Get an Aiosell account** for the hotel. Aiosell gives you a **hotel code** and the
+   **partner slug** for this PMS (sandbox hotel code: `SANDBOX-PMS`). Ask them whether an
+   API token is needed — if so, they'll give you one.
+2. **In each OTA's extranet** (MakeMyTrip/Goibibo InGo-MMT, Booking.com, Agoda YCS…),
+   select **Aiosell** as your channel manager and finish the connection Aiosell walks you
+   through. Until this is done, that OTA won't send bookings.
+3. **In this app**, go to **Integrations → Channels → Add channel → Aiosell (Channel
+   Manager)**, then **Configure**. Enter the hotel code, partner slug (and token if you
+   have one). Keep the base URL as `https://live.aiosell.com` unless Aiosell says
+   otherwise.
+4. Click **Generate webhook URL**, copy the URL it shows
+   (`https://<your-app>/api/webhooks/aiosell/<long-secret>`), and give it to Aiosell as
+   your reservation webhook. Treat it like a password: anyone with it could send fake
+   bookings. To rotate it, generate a new one and send Aiosell the new URL.
+5. **Map your room types.** In the **Room mapping** table on the same page, type the
+   **room code** (e.g. `DELUXE`) and **rate plan code** (e.g. `EP`) exactly as they are set
+   up in Aiosell, for every room type you sell online. Room types without a code are
+   never sent to OTAs, and an OTA booking for an unmapped code is **not imported** — you'll
+   get a notification "Unmapped Aiosell room code …". Fix the mapping, then ask Aiosell
+   to resend the booking (or wait for the hourly reconcile).
+6. Click **Test connection**, then **Push inventory now** and **Push rates now**. Every call
+   is listed in the **Sync log** at the bottom of the page.
+
+**Day to day:**
+
+- **OTA bookings arrive without a room number.** Open the reservation and use **Assign
+  room** before check-in (check-in needs a room).
+- **"Needs attention"** (red badge, filterable in Reservations) means a human should look:
+  the OTA sold a room you didn't have (overbooking — you'll also get an **URGENT**
+  notification), the OTA changed/cancelled a booking after check-in, the guest is
+  blacklisted, or the hourly reconcile found the booking differs from Aiosell. The
+  reason is shown on the reservation.
+- **Cancelling an OTA booking here does not cancel it on the OTA.** It frees the room on
+  every site, but the guest's booking on the OTA stays — cancel it in that OTA's extranet
+  too (Aiosell will then send the cancellation, which is ignored as already done).
+- **No-shows:** on or after the arrival date, use **Mark no-show** on a confirmed
+  reservation. For Booking.com bookings this is also reported to Booking.com (so you
+  aren't charged commission).
+
+**Scheduled jobs.** This app has no built-in scheduler, so two endpoints must be called
+from outside (OS crontab, GitHub Actions, Vercel Cron…). Both use an API key from
+**Admin → API Keys**, the same as the alerts endpoint:
+
+```bash
+# Nightly (e.g. 02:00): re-send inventory + rates for the next 365 days to Aiosell.
+# Repairs anything a failed real-time update missed.
+curl -X POST -H "Authorization: Bearer hrms_live_..." \
+  https://<your-app>/api/v1/channel/aiosell/resync
+
+# Hourly: fetch recent/upcoming bookings from Aiosell and import any the webhook missed;
+# bookings that differ from Aiosell are flagged "Needs attention".
+curl -X POST -H "Authorization: Bearer hrms_live_..." \
+  https://<your-app>/api/v1/channel/aiosell/reconcile
+```
+
+Example crontab:
+
+```
+0 2 * * *  curl -fsS -X POST -H "Authorization: Bearer hrms_live_..." https://<your-app>/api/v1/channel/aiosell/resync
+15 * * * * curl -fsS -X POST -H "Authorization: Bearer hrms_live_..." https://<your-app>/api/v1/channel/aiosell/reconcile
+```
+
+Optional hardening: set `AIOSELL_ALLOWED_IPS` in `.env` to Aiosell's outbound IPs
+(comma-separated) to reject webhook calls from anywhere else.
+
+> **Before going live,** confirm with Aiosell: the auth scheme for calls to them (if any),
+> whether they can sign webhooks or send from fixed IPs, your partner slug and hotel code,
+> what they expect when we can't map a room code, the exact field names in their booking
+> payload, and their rate limit. These are marked `TODO(aiosell §9…)` in the code.
 
 ---
 
