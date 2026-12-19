@@ -10,4 +10,6 @@ export const CHANNEL_LABELS: Record<ChannelType, string> = {
   AGODA: 'Agoda',
   GOIBIBO: 'Goibibo',
   MANUAL: 'Manual',
+  AIOSELL: 'Aiosell (Channel Manager)',
+  MAKEMYTRIP: 'MakeMyTrip',
 };

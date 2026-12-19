@@ -81,6 +81,8 @@ model Organization {
   paymentLinks         PaymentLink[]
   printerDevices       PrinterDevice[]
   channelConnections   ChannelConnection[]
+  channelWebhookEvents ChannelWebhookEvent[]
+  channelSyncLogs      ChannelSyncLog[]
   iotEventLogs         IotEventLog[]
   accountingExportLogs AccountingExportLog[]
 
@@ -121,7 +123,7 @@ model User {
 
   auditLogs AuditLog[]
 
-  twoFactorEnabled Boolean?       @default(false)
+  twoFactorEnabled Boolean?        @default(false)
   sessions         Session[]
   accounts         Account[]
   members          Member[]
@@ -337,6 +339,10 @@ model RoomType {
   baseRate       Decimal  @db.Decimal(10, 2)
   capacity       Int
   amenities      String[] @default([])
+  // Channel manager (Aiosell) mapping: the room code and default rate plan
+  // code configured for this type in Aiosell. Unmapped types are not synced.
+  cmRoomCode     String?
+  cmRatePlanCode String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -415,6 +421,12 @@ enum ReservationStatus {
   NO_SHOW
 }
 
+enum ReservationSource {
+  FRONT_DESK
+  WEBSITE // public booking engine (/book/[slug])
+  OTA // came through the channel manager
+}
+
 model Reservation {
   id               String            @id @default(cuid())
   organizationId   String
@@ -430,8 +442,22 @@ model Reservation {
   children         Int               @default(0)
   rateSnapshot     Decimal           @db.Decimal(10, 2)
   notes            String?
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
+
+  // Channel manager (Aiosell) fields — set only for source = OTA.
+  source             ReservationSource @default(FRONT_DESK)
+  channelName        String? // raw OTA name from Aiosell, e.g. "MakeMyTrip", "Booking.com"
+  externalBookingId  String? // Aiosell `bookingId` (OTA booking id); "#n" suffix for extra rooms
+  cmBookingId        String? // Aiosell `cmBookingId`
+  payAtHotel         Boolean? // Aiosell `pah`
+  otaAmountBeforeTax Decimal?          @db.Decimal(10, 2)
+  otaTax             Decimal?          @db.Decimal(10, 2)
+  otaAmountAfterTax  Decimal?          @db.Decimal(10, 2)
+  // e.g. an OTA booking arrived with no free inventory (overbooked).
+  needsAttention     Boolean           @default(false)
+  attentionReason    String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   guest        Guest          @relation(fields: [guestId], references: [id])
@@ -440,8 +466,10 @@ model Reservation {
   invoice      Invoice?
   feedback     GuestFeedback?
 
+  @@unique([organizationId, externalBookingId])
   @@index([organizationId])
   @@index([roomId, checkInDate, checkOutDate])
+  @@index([organizationId, roomTypeId, checkInDate, checkOutDate])
   @@map("reservations")
 }
 
@@ -1639,6 +1667,8 @@ enum ChannelType {
   AGODA
   GOIBIBO
   MANUAL
+  AIOSELL
+  MAKEMYTRIP
 }
 
 enum ChannelConnectionStatus {
@@ -1669,6 +1699,45 @@ model ChannelConnection {
   @@unique([organizationId, channel])
   @@index([organizationId])
   @@map("channel_connections")
+}
+
+// Inbound channel-manager webhook log + idempotency record (one row per
+// delivery; the reservation's externalBookingId is the real dedup key).
+model ChannelWebhookEvent {
+  id             String    @id @default(cuid())
+  organizationId String
+  provider       String // "AIOSELL"
+  action         String // book | modify | cancel
+  externalId     String // bookingId
+  payload        Json
+  status         String // RECEIVED | PROCESSED | FAILED
+  error          String?
+  receivedAt     DateTime  @default(now())
+  processedAt    DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, externalId])
+  @@index([organizationId, receivedAt])
+  @@map("channel_webhook_events")
+}
+
+// Outbound channel-manager call log (request/response with secrets stripped).
+model ChannelSyncLog {
+  id             String   @id @default(cuid())
+  organizationId String
+  provider       String // "AIOSELL"
+  kind           String // INVENTORY | RATES | NOSHOW | FETCH_RESERVATIONS | FETCH_INVENTORY
+  request        Json
+  response       Json?
+  success        Boolean
+  error          String?
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@map("channel_sync_logs")
 }
 
 // Inbound event from any vendor's IoT gateway (biometric reader, door lock,

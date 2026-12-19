@@ -7,6 +7,8 @@ export const channelTypeEnum = z.enum([
   'AGODA',
   'GOIBIBO',
   'MANUAL',
+  'AIOSELL',
+  'MAKEMYTRIP',
 ]);
 
 export const channelConnectionSchema = z.object({

@@ -118,6 +118,7 @@ export async function submitPublicBooking(
     children: parsed.data.children,
     rateSnapshot: averageNightlyRate,
     notes: 'Booked online',
+    extra: { source: 'WEBSITE' },
   });
   if (!booking.ok) {
     return {

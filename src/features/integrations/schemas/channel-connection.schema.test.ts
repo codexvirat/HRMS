@@ -4,7 +4,16 @@ import { channelConnectionSchema } from './channel-connection.schema';
 
 describe('channelConnectionSchema', () => {
   it('accepts every documented channel', () => {
-    for (const channel of ['BOOKING_COM', 'AIRBNB', 'EXPEDIA', 'AGODA', 'GOIBIBO', 'MANUAL']) {
+    for (const channel of [
+      'BOOKING_COM',
+      'AIRBNB',
+      'EXPEDIA',
+      'AGODA',
+      'GOIBIBO',
+      'MANUAL',
+      'AIOSELL',
+      'MAKEMYTRIP',
+    ]) {
       expect(channelConnectionSchema.safeParse({ channel }).success).toBe(true);
     }
   });
