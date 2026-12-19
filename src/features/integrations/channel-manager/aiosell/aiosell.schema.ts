@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+export const AIOSELL_PROVIDER = 'AIOSELL';
 export const AIOSELL_DEFAULT_BASE_URL = 'https://live.aiosell.com';
 
 /**

@@ -29,6 +29,10 @@ export const env = createEnv({
     // narration provider when unset (same adapter-with-fallback shape as
     // the notification providers above).
     ANTHROPIC_API_KEY: z.string().optional(),
+    // Optional comma-separated IP allowlist for the Aiosell reservation
+    // webhook (/api/webhooks/aiosell/[secret]). Per-hotel Aiosell
+    // credentials live in ChannelConnection.credentials, not here.
+    AIOSELL_ALLOWED_IPS: z.string().optional(),
   },
   client: {
     NEXT_PUBLIC_APP_URL: z.string().min(1),
@@ -54,6 +58,7 @@ export const env = createEnv({
     RESEND_API_KEY: process.env.RESEND_API_KEY,
     RESEND_FROM_EMAIL: process.env.RESEND_FROM_EMAIL,
     ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+    AIOSELL_ALLOWED_IPS: process.env.AIOSELL_ALLOWED_IPS,
     NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,
   },
 });
