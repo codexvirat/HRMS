@@ -14,7 +14,12 @@ import { computeStayTotal } from '@/features/pms/data/pricing';
 import { addDays, toDateOnly, toIsoDate } from '@/features/pms/data/stay-dates';
 
 import { AiosellClient, type AiosellCallResult, type SyncLogEntry } from './aiosell/aiosell.client';
-import { buildInventoryPush, buildRatesPush, noShowChannel } from './aiosell/aiosell.mapper';
+import {
+  buildInventoryPush,
+  buildRatesPush,
+  noShowChannel,
+  ratePlanSeries,
+} from './aiosell/aiosell.mapper';
 import {
   AIOSELL_PROVIDER,
   aiosellCredentialsSchema,
@@ -190,7 +195,10 @@ export async function pushInventoryForRange(
   return result;
 }
 
-/** Pushes per-night rates (RateOverride, else baseRate) for the given room types over [from, to). */
+/**
+ * Pushes per-night rates for every mapped rate plan of the given room types
+ * over [from, to): (RateOverride, else baseRate) + the plan's adjustment.
+ */
 export async function pushRatesForRange(
   organizationId: string,
   roomTypeIds: string[],
@@ -210,27 +218,33 @@ export async function pushRatesForRange(
         organizationId,
         id: { in: [...new Set(roomTypeIds)] },
         cmRoomCode: { not: null },
-        cmRatePlanCode: { not: null },
+        ratePlans: { some: {} },
       },
-      select: { id: true, cmRoomCode: true, cmRatePlanCode: true },
+      select: {
+        id: true,
+        cmRoomCode: true,
+        ratePlans: { select: { code: true, adjustment: true }, orderBy: { code: 'asc' } },
+      },
     });
     if (roomTypes.length === 0) return;
 
-    const series = await Promise.all(
-      roomTypes.map(async (rt) => {
-        const { nightlyRates } = await computeStayTotal(
-          organizationId,
-          rt.id,
-          range.from,
-          range.to,
-        );
-        return {
-          roomCode: rt.cmRoomCode!,
-          rateplanCode: rt.cmRatePlanCode!,
-          days: nightlyRates.map((n) => ({ date: toIsoDate(n.date), rate: n.rate })),
-        };
-      }),
-    );
+    const series = (
+      await Promise.all(
+        roomTypes.map(async (rt) => {
+          const { nightlyRates } = await computeStayTotal(
+            organizationId,
+            rt.id,
+            range.from,
+            range.to,
+          );
+          return ratePlanSeries(
+            rt.cmRoomCode!,
+            rt.ratePlans.map((p) => ({ code: p.code, adjustment: Number(p.adjustment) })),
+            nightlyRates.map((n) => ({ date: toIsoDate(n.date), rate: n.rate })),
+          );
+        }),
+      )
+    ).flat();
     result = await ctx.client.pushRates(buildRatesPush(ctx.credentials.hotelCode, series));
     await afterPush(organizationId, ctx, 'Rates', result);
   });

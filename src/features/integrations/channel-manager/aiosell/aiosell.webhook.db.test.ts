@@ -58,7 +58,12 @@ describe.skipIf(!canRun)('Aiosell webhook processing (real database)', () => {
           baseRate: 3500,
           capacity: 2,
           cmRoomCode: 'DELUXE',
-          cmRatePlanCode: 'EP',
+          ratePlans: {
+            create: [
+              { organizationId: orgId, code: 'EP', adjustment: 0 },
+              { organizationId: orgId, code: 'CP', adjustment: 400 },
+            ],
+          },
         },
       })
     ).id;
@@ -181,6 +186,7 @@ describe.skipIf(!canRun)('Aiosell webhook processing (real database)', () => {
       adults: 2,
     });
     expect(Number(reservation.rateSnapshot)).toBe(3600);
+    expect(reservation.ratePlanCode).toBe('EP');
     expect(await deluxeFree()).toEqual([1, 1]);
 
     const event = await prisma.channelWebhookEvent.findFirst({

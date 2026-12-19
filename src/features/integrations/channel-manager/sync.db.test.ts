@@ -49,7 +49,12 @@ describe.skipIf(!canRun)('channel-manager sync (real database)', () => {
           baseRate: 3500,
           capacity: 2,
           cmRoomCode: 'DELUXE',
-          cmRatePlanCode: 'EP',
+          ratePlans: {
+            create: [
+              { organizationId: orgId, code: 'EP', adjustment: 0 },
+              { organizationId: orgId, code: 'CP', adjustment: 400 },
+            ],
+          },
         },
       })
     ).id;
@@ -133,7 +138,7 @@ describe.skipIf(!canRun)('channel-manager sync (real database)', () => {
     expect(JSON.stringify(log.request)).not.toContain('x'.repeat(43));
   });
 
-  it('pushes rates from overrides or the base rate', async () => {
+  it('pushes every rate plan: (override, else base rate) + its add-on', async () => {
     await prisma.rateOverride.create({
       data: { organizationId: orgId, roomTypeId: deluxeId, date: from, rate: 5000 },
     });
@@ -143,10 +148,18 @@ describe.skipIf(!canRun)('channel-manager sync (real database)', () => {
     });
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('https://aiosell.test/api/v2/cm/update-rates/hrms');
-    const rates = JSON.parse(init.body as string).updates.map(
-      (u: { rates: { rate: number }[] }) => u.rates[0].rate,
+    const updates = JSON.parse(init.body as string).updates as {
+      startDate: string;
+      rates: { rateplanCode: string; rate: number }[];
+    }[];
+    const byPlanAndDate = updates
+      .flatMap((u) => u.rates.map((r) => `${u.startDate} ${r.rateplanCode} ${r.rate}`))
+      .sort();
+    const d1 = from.toISOString().slice(0, 10);
+    const d2 = new Date(from.getTime() + 86_400_000).toISOString().slice(0, 10);
+    expect(byPlanAndDate).toEqual(
+      [`${d1} CP 5400`, `${d1} EP 5000`, `${d2} CP 3900`, `${d2} EP 3500`].sort(),
     );
-    expect(rates).toEqual([5000, 3500]);
     await prisma.rateOverride.deleteMany({ where: { organizationId: orgId } });
   });
 

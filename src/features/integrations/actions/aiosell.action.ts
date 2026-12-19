@@ -172,10 +172,15 @@ const codeSchema = z
   .max(50, 'At most 50 characters')
   .regex(/^[A-Za-z0-9._-]*$/, 'Letters, digits, dot, dash and underscore only');
 
+/** Largest add-on/discount a rate plan may carry, in the property currency. */
+const MAX_ADJUSTMENT = 1_000_000;
+
 /**
- * Saves cmRoomCode / cmRatePlanCode for every room type in the form
- * (fields `roomCode:<id>` and `ratePlanCode:<id>`), then pushes inventory
- * and rates for the types whose mapping changed.
+ * Saves the Aiosell mapping for every room type in the form: the room code
+ * (`roomCode:<id>`) and its rate plans — parallel lists `planCode:<id>` /
+ * `planAdj:<id>` (code + fixed add-on, negative for a discount). Codes are
+ * unique per hotel in Aiosell, so a code may appear only once. Pushes
+ * inventory and rates for every type whose mapping changed.
  */
 export async function saveAiosellRoomMappings(
   _prev: ActionResult | null,
@@ -187,48 +192,104 @@ export async function saveAiosellRoomMappings(
 
   const roomTypes = await prisma.roomType.findMany({
     where: { organizationId },
-    select: { id: true, name: true, cmRoomCode: true, cmRatePlanCode: true },
+    select: {
+      id: true,
+      name: true,
+      cmRoomCode: true,
+      ratePlans: { select: { code: true, adjustment: true }, orderBy: { code: 'asc' } },
+    },
   });
 
   const fieldErrors: Record<string, string[]> = {};
   const next = roomTypes.map((rt) => {
     const room = codeSchema.safeParse(formData.get(`roomCode:${rt.id}`) ?? rt.cmRoomCode ?? '');
-    const plan = codeSchema.safeParse(
-      formData.get(`ratePlanCode:${rt.id}`) ?? rt.cmRatePlanCode ?? '',
-    );
     if (!room.success) fieldErrors[`roomCode:${rt.id}`] = [room.error.issues[0].message];
-    if (!plan.success) fieldErrors[`ratePlanCode:${rt.id}`] = [plan.error.issues[0].message];
-    return {
-      ...rt,
-      nextRoomCode: room.success ? room.data || null : rt.cmRoomCode,
-      nextPlanCode: plan.success ? plan.data || null : rt.cmRatePlanCode,
-    };
+
+    const codes = formData.getAll(`planCode:${rt.id}`).map((v) => String(v));
+    const adjs = formData.getAll(`planAdj:${rt.id}`).map((v) => String(v).trim());
+    const plans: { code: string; adjustment: number }[] = [];
+    codes.forEach((raw, i) => {
+      const code = codeSchema.safeParse(raw);
+      const adjRaw = adjs[i] ?? '';
+      const adjustment = adjRaw === '' ? 0 : Number(adjRaw);
+      if (!code.success) {
+        fieldErrors[`planCode:${rt.id}:${i}`] = [code.error.issues[0].message];
+        return;
+      }
+      if (!code.data) return; // blank row = ignored
+      if (!Number.isFinite(adjustment) || Math.abs(adjustment) > MAX_ADJUSTMENT) {
+        fieldErrors[`planAdj:${rt.id}:${i}`] = ['Enter an amount, e.g. 500 or -300'];
+        return;
+      }
+      plans.push({ code: code.data, adjustment: Math.round(adjustment * 100) / 100 });
+    });
+
+    const nextRoomCode = room.success ? room.data || null : rt.cmRoomCode;
+    if (plans.length > 0 && !nextRoomCode) {
+      fieldErrors[`roomCode:${rt.id}`] = ['Rate plans need a room code'];
+    }
+    return { ...rt, nextRoomCode, nextPlans: plans };
   });
 
-  const seen = new Map<string, string>();
+  const roomCodeOwner = new Map<string, string>();
+  const planCodeOwner = new Map<string, string>();
   for (const rt of next) {
-    if (!rt.nextRoomCode) continue;
-    const key = rt.nextRoomCode.toUpperCase();
-    if (seen.has(key)) {
-      fieldErrors[`roomCode:${rt.id}`] = [`Same code as ${seen.get(key)}`];
+    if (rt.nextRoomCode) {
+      const key = rt.nextRoomCode.toUpperCase();
+      if (roomCodeOwner.has(key)) {
+        fieldErrors[`roomCode:${rt.id}`] = [`Same code as ${roomCodeOwner.get(key)}`];
+      }
+      roomCodeOwner.set(key, rt.name);
     }
-    seen.set(key, rt.name);
+    rt.nextPlans.forEach((plan, i) => {
+      const key = plan.code.toUpperCase();
+      if (planCodeOwner.has(key)) {
+        fieldErrors[`planCode:${rt.id}:${i}`] = [`Already used by ${planCodeOwner.get(key)}`];
+      }
+      planCodeOwner.set(key, rt.name);
+    });
   }
   if (Object.keys(fieldErrors).length > 0) {
     return { success: false, error: 'Please fix the highlighted codes.', fieldErrors };
   }
 
+  const signature = (roomCode: string | null, plans: { code: string; adjustment: number }[]) =>
+    JSON.stringify([
+      roomCode,
+      [...plans].sort((a, b) => a.code.localeCompare(b.code)).map((p) => [p.code, p.adjustment]),
+    ]);
   const changed = next.filter(
-    (rt) => rt.nextRoomCode !== rt.cmRoomCode || rt.nextPlanCode !== rt.cmRatePlanCode,
+    (rt) =>
+      signature(
+        rt.cmRoomCode,
+        rt.ratePlans.map((p) => ({ code: p.code, adjustment: Number(p.adjustment) })),
+      ) !== signature(rt.nextRoomCode, rt.nextPlans),
   );
-  await prisma.$transaction(
-    changed.map((rt) =>
-      prisma.roomType.update({
-        where: { id: rt.id },
-        data: { cmRoomCode: rt.nextRoomCode, cmRatePlanCode: rt.nextPlanCode },
+
+  if (changed.length > 0) {
+    await prisma.$transaction([
+      // Delete first so a code can move from one room type to another.
+      prisma.roomTypeRatePlan.deleteMany({
+        where: { organizationId, roomTypeId: { in: changed.map((rt) => rt.id) } },
       }),
-    ),
-  );
+      ...changed.map((rt) =>
+        prisma.roomType.update({
+          where: { id: rt.id },
+          data: { cmRoomCode: rt.nextRoomCode },
+        }),
+      ),
+      prisma.roomTypeRatePlan.createMany({
+        data: changed.flatMap((rt) =>
+          rt.nextPlans.map((plan) => ({
+            organizationId,
+            roomTypeId: rt.id,
+            code: plan.code,
+            adjustment: plan.adjustment,
+          })),
+        ),
+      }),
+    ]);
+  }
 
   const toPush = changed.filter((rt) => rt.nextRoomCode).map((rt) => rt.id);
   if (toPush.length > 0) {
@@ -302,7 +363,7 @@ async function pushNow(kind: 'inventory' | 'rates'): Promise<ActionResult> {
     where: {
       organizationId,
       cmRoomCode: { not: null },
-      ...(kind === 'rates' ? { cmRatePlanCode: { not: null } } : {}),
+      ...(kind === 'rates' ? { ratePlans: { some: {} } } : {}),
     },
     select: { id: true },
   });
@@ -311,7 +372,7 @@ async function pushNow(kind: 'inventory' | 'rates'): Promise<ActionResult> {
       success: false,
       error:
         kind === 'rates'
-          ? 'No room type has both a room code and a rate plan code.'
+          ? 'No room type has both a room code and a rate plan yet.'
           : 'No room type has a room code yet.',
     };
   }

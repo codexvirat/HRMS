@@ -83,6 +83,7 @@ model Organization {
   channelConnections   ChannelConnection[]
   channelWebhookEvents ChannelWebhookEvent[]
   channelSyncLogs      ChannelSyncLog[]
+  roomTypeRatePlans    RoomTypeRatePlan[]
   iotEventLogs         IotEventLog[]
   accountingExportLogs AccountingExportLog[]
 
@@ -339,17 +340,17 @@ model RoomType {
   baseRate       Decimal  @db.Decimal(10, 2)
   capacity       Int
   amenities      String[] @default([])
-  // Channel manager (Aiosell) mapping: the room code and default rate plan
-  // code configured for this type in Aiosell. Unmapped types are not synced.
+  // Channel manager (Aiosell) room code for this type. Unmapped types are
+  // not synced. Rate plans live in RoomTypeRatePlan.
   cmRoomCode     String?
-  cmRatePlanCode String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization  Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   rooms         Room[]
   reservations  Reservation[]
   rateOverrides RateOverride[]
+  ratePlans     RoomTypeRatePlan[]
 
   @@unique([organizationId, name])
   @@index([organizationId])
@@ -448,6 +449,7 @@ model Reservation {
   channelName        String? // raw OTA name from Aiosell, e.g. "MakeMyTrip", "Booking.com"
   externalBookingId  String? // Aiosell `bookingId` (OTA booking id); "#n" suffix for extra rooms
   cmBookingId        String? // Aiosell `cmBookingId`
+  ratePlanCode       String? // Aiosell rate plan the guest booked, e.g. "executive-d-cp"
   payAtHotel         Boolean? // Aiosell `pah`
   otaAmountBeforeTax Decimal?          @db.Decimal(10, 2)
   otaTax             Decimal?          @db.Decimal(10, 2)
@@ -1699,6 +1701,26 @@ model ChannelConnection {
   @@unique([organizationId, channel])
   @@index([organizationId])
   @@map("channel_connections")
+}
+
+// An Aiosell rate plan sold for a room type (e.g. "executive-s-ep",
+// "executive-d-cp"). Its OTA rate = the type's nightly rate (RateOverride or
+// baseRate) + adjustment, so single/double/breakfast plans stay in step with
+// the one rate the PMS manages.
+model RoomTypeRatePlan {
+  id             String   @id @default(cuid())
+  organizationId String
+  roomTypeId     String
+  code           String
+  adjustment     Decimal  @default(0) @db.Decimal(10, 2)
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  roomType     RoomType     @relation(fields: [roomTypeId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, code])
+  @@index([roomTypeId])
+  @@map("room_type_rate_plans")
 }
 
 // Inbound channel-manager webhook log + idempotency record (one row per

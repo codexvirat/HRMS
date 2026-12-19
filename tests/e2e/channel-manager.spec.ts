@@ -105,9 +105,14 @@ test('channel manager: last-room lock, Aiosell setup, OTA booking, room assignme
   await page.keyboard.press('Escape');
 
   await page.locator('input[name^="roomCode:"]').fill('DLX');
-  await page.locator('input[name^="ratePlanCode:"]').fill('EP');
+  await page.getByRole('button', { name: 'Add rate plan' }).click();
+  await page.getByLabel('Rate plan code').fill('DLX-EP');
+  await page.getByRole('button', { name: 'Add rate plan' }).click();
+  await page.getByLabel('Rate plan code').nth(1).fill('DLX-CP');
+  await page.getByLabel('Add-on').nth(1).fill('40');
+  await expect(page.getByText('= 190 on base-rate nights')).toBeVisible();
   await page.getByRole('button', { name: 'Save mapping' }).click();
-  await expect(page.getByText('Mapped', { exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('Mapped · 2 rate plans')).toBeVisible({ timeout: 10_000 });
 
   // 3. An OTA booking arrives through the webhook.
   const webhookPath = new URL(webhookUrl).pathname;
@@ -121,7 +126,7 @@ test('channel manager: last-room lock, Aiosell setup, OTA booking, room assignme
       checkout: fmt(daysFromNow(22)),
       pah: true,
       guest: { firstName: 'Ota', lastName: 'Guest', phone: `9${String(stamp).slice(-9)}` },
-      rooms: [{ roomCode: 'DLX', rateplanCode: 'EP', prices: [{ sellRate: 160 }] }],
+      rooms: [{ roomCode: 'DLX', rateplanCode: 'DLX-CP', prices: [{ sellRate: 190 }] }],
     },
   });
   expect(await response.json()).toEqual({
@@ -135,6 +140,7 @@ test('channel manager: last-room lock, Aiosell setup, OTA booking, room assignme
   await expect(page.getByText('OTA · Booking.com')).toBeVisible();
   await page.getByRole('link', { name: 'Ota Guest' }).click();
   await expect(page.getByText('Pay at hotel')).toBeVisible();
+  await expect(page.getByText('DLX-CP')).toBeVisible();
   await expect(page.getByText('No room assigned')).toBeVisible();
   await page.getByRole('combobox').click();
   await page.getByRole('option', { name: 'Room 101' }).click();
@@ -146,4 +152,5 @@ test('channel manager: last-room lock, Aiosell setup, OTA booking, room assignme
   await page.waitForLoadState('networkidle');
   await expect(page.getByText('WEBHOOK BOOK')).toBeVisible();
   await expect(page.getByText('INVENTORY').first()).toBeVisible();
+  await expect(page.getByText('RATES').first()).toBeVisible();
 });

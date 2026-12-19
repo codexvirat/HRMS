@@ -96,8 +96,9 @@ export default async function IntegrationsChannelsPage() {
             <div className="grid gap-2">
               <h3 className="text-sm font-medium">Room mapping</h3>
               <p className="text-muted-foreground text-xs">
-                Use the exact room and rate plan codes configured in Aiosell. Unmapped room types
-                are not sold on OTAs, and OTA bookings for an unknown code are not imported.
+                Use the exact room and rate plan codes configured in Aiosell (Test connection lists
+                them). Unmapped room types are not sold on OTAs, and OTA bookings for an unknown
+                room code are not imported.
               </p>
               <AiosellRoomMappingForm roomTypes={aiosell.roomTypes} />
             </div>

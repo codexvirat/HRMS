@@ -5,6 +5,7 @@ import {
   buildInventoryPush,
   buildRatesPush,
   chunk,
+  ratePlanSeries,
   compressDailySeries,
   extractReservationList,
   noShowChannel,
@@ -114,6 +115,27 @@ describe('buildInventoryPush / buildRatesPush', () => {
     });
   });
 
+  it('expands one nightly series into a series per rate plan with add-ons', () => {
+    const series = ratePlanSeries(
+      'executive',
+      [
+        { code: 'executive-s-ep', adjustment: -300 },
+        { code: 'executive-d-cp', adjustment: 400.5 },
+        { code: 'cheap', adjustment: -5000 },
+      ],
+      [
+        { date: '2026-12-20', rate: 3000 },
+        { date: '2026-12-21', rate: 3500 },
+      ],
+    );
+    expect(series.map((s) => [s.rateplanCode, s.days.map((d) => d.rate)])).toEqual([
+      ['executive-s-ep', [2700, 3200]],
+      ['executive-d-cp', [3400.5, 3900.5]],
+      ['cheap', [0, 0]], // never negative
+    ]);
+    expect(series.every((s) => s.roomCode === 'executive')).toBe(true);
+  });
+
   it('chunks updates', () => {
     expect(chunk([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
     expect(chunk([], 2)).toEqual([]);
@@ -147,6 +169,7 @@ describe('mapBookingPayload', () => {
         externalBookingId: 'MMT-0001',
         roomCode: 'DELUXE',
         roomTypeId: 'rt-deluxe',
+        ratePlanCode: 'EP',
         adults: 2,
         children: 1,
         rateSnapshot: 3600, // average of 3500 and 3700

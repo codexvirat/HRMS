@@ -113,6 +113,10 @@ export default async function ReservationDetailPage({
             <p className="font-mono">{reservation.cmBookingId ?? '—'}</p>
           </div>
           <div>
+            <p className="text-muted-foreground">Rate plan</p>
+            <p className="font-mono">{reservation.ratePlanCode ?? '—'}</p>
+          </div>
+          <div>
             <p className="text-muted-foreground">Payment</p>
             <p>
               {reservation.payAtHotel === true

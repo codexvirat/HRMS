@@ -244,6 +244,7 @@ function otaFields(booking: MappedBooking, room: MappedOtaRoom) {
     payAtHotel: booking.payAtHotel,
     otaAmountBeforeTax: room.isPrimary ? booking.otaAmountBeforeTax : null,
     otaTax: room.isPrimary ? booking.otaTax : null,
+    ratePlanCode: room.ratePlanCode,
     otaAmountAfterTax: room.isPrimary ? booking.otaAmountAfterTax : null,
     adults: room.adults,
     children: room.children,

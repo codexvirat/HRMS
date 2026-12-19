@@ -37,8 +37,9 @@ export interface AiosellSetup {
   roomTypes: {
     id: string;
     name: string;
+    baseRate: number;
     cmRoomCode: string | null;
-    cmRatePlanCode: string | null;
+    ratePlans: { code: string; adjustment: number }[];
   }[];
 }
 
@@ -48,7 +49,13 @@ export async function getAiosellSetup(organizationId: string): Promise<AiosellSe
     prisma.roomType.findMany({
       where: { organizationId },
       orderBy: { name: 'asc' },
-      select: { id: true, name: true, cmRoomCode: true, cmRatePlanCode: true },
+      select: {
+        id: true,
+        name: true,
+        baseRate: true,
+        cmRoomCode: true,
+        ratePlans: { select: { code: true, adjustment: true }, orderBy: { code: 'asc' } },
+      },
     }),
   ]);
   if (!connection) return null;
@@ -66,7 +73,11 @@ export async function getAiosellSetup(organizationId: string): Promise<AiosellSe
     hasPassword: Boolean(str('password')),
     verifyWebhookAuth: creds.verifyWebhookAuth === true,
     maskedWebhookUrl: secret ? webhookUrlFor(`${secret.slice(0, 4)}••••••••`) : null,
-    roomTypes,
+    roomTypes: roomTypes.map((rt) => ({
+      ...rt,
+      baseRate: Number(rt.baseRate),
+      ratePlans: rt.ratePlans.map((p) => ({ code: p.code, adjustment: Number(p.adjustment) })),
+    })),
   };
 }
 

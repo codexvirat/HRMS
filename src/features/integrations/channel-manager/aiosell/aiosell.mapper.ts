@@ -109,7 +109,27 @@ export function buildRatesPush(
   return { hotelCode, updates };
 }
 
-/** Splits `updates[]` into request-sized chunks (Aiosell rate limit, §9.6). */
+/**
+ * One rate series per Aiosell rate plan of a room type: each plan sells at
+ * the PMS nightly rate plus its fixed adjustment (never below 0), e.g. base
+ * 3000 → single EP −300 = 2700, double CP +400 = 3400.
+ */
+export function ratePlanSeries(
+  roomCode: string,
+  plans: { code: string; adjustment: number }[],
+  nightly: { date: string; rate: number }[],
+): { roomCode: string; rateplanCode: string; days: { date: string; rate: number }[] }[] {
+  return plans.map((plan) => ({
+    roomCode,
+    rateplanCode: plan.code,
+    days: nightly.map((n) => ({
+      date: n.date,
+      rate: Math.round(Math.max(0, n.rate + plan.adjustment) * 100) / 100,
+    })),
+  }));
+}
+
+/** Splits `updates[]` into request-sized chunks (Aiosell rate limit). */
 export function chunk<T>(items: T[], size: number): T[][] {
   const chunks: T[][] = [];
   for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
@@ -170,6 +190,7 @@ export interface MappedOtaRoom {
   externalBookingId: string;
   roomCode: string;
   roomTypeId: string;
+  ratePlanCode: string | null;
   adults: number;
   children: number;
   rateSnapshot: number;
@@ -271,6 +292,7 @@ export function mapBookingPayload(
           externalBookingId: externalIdForRoom(payload.bookingId, index),
           roomCode: code,
           roomTypeId: roomTypeIdByCode.get(code)!,
+          ratePlanCode: room.rateplanCode || null,
           adults: Math.max(1, Math.round(room.occupancy?.adults ?? 1)),
           children: Math.max(0, Math.round(room.occupancy?.children ?? 0)),
           rateSnapshot: round2(average(sellRates) ?? fallbackRate),

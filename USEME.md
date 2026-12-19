@@ -384,12 +384,23 @@ Nothing goes in `.env` for this — everything is set up per hotel inside the ap
 5. Click **Test connection**. If it works, the message lists the hotel's room codes and
    rate plan codes exactly as Aiosell has them (e.g. `executive` with `executive-s-ep`,
    `executive-d-ep`).
-6. **Map your room types.** In the **Room mapping** table on the same page, enter the
-   **room code** and **rate plan code** from that list for every room type you sell
-   online. Room types without a code are never sent to OTAs, and an OTA booking for an
-   unmapped code is **not imported** — you'll get a notification "Unmapped Aiosell room
-   code …". Fix the mapping, then ask Aiosell to resend the booking (or wait for the
-   hourly reconcile).
+6. **Map your room types.** In the **Room mapping** section on the same page, for every
+   room type you sell online:
+   - enter its **Aiosell room code** (e.g. `executive`);
+   - click **Add rate plan** for each plan you sell on OTAs and enter its **rate plan
+     code** (e.g. `executive-s-ep`, `executive-d-ep`, `executive-d-cp`) and an **add-on**.
+     The OTA rate of a plan = the room type's rate for that night (rate override, else
+     base rate) **+ add-on**. Use a negative add-on for a discount. Example with base
+     rate 3000: single room-only `-300` → 2700, double room-only `0` → 3000, double with
+     breakfast `400` → 3400. The preview next to each plan shows the result.
+
+   Change the base rate or add a rate override and every plan moves with it. Room types
+   without a room code are never sent to OTAs; a room code without rate plans sends
+   availability only. An OTA booking for an unmapped room code is **not imported** —
+   you'll get a notification "Unmapped Aiosell room code …". Fix the mapping, then ask
+   Aiosell to resend the booking (or wait for the hourly reconcile). The plan a guest
+   booked (e.g. with breakfast) is shown on the reservation.
+
 7. Click **Push inventory now** and **Push rates now**. Every call
    is listed in the **Sync log** at the bottom of the page.
 
