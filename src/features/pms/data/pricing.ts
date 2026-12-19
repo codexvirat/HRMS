@@ -1,20 +1,8 @@
 import { prisma } from '@/core/infrastructure/db/prisma';
 
-function toDateOnly(date: Date | string): Date {
-  const d = new Date(date);
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-}
+import { eachNight, toDateOnly } from './stay-dates';
 
-function eachNight(checkInDate: Date, checkOutDate: Date): Date[] {
-  const nights: Date[] = [];
-  const cursor = toDateOnly(checkInDate);
-  const end = toDateOnly(checkOutDate);
-  while (cursor < end) {
-    nights.push(new Date(cursor));
-    cursor.setUTCDate(cursor.getUTCDate() + 1);
-  }
-  return nights;
-}
+export { eachNight, toDateOnly };
 
 /**
  * Dynamic pricing: sums the effective nightly rate for every night of the

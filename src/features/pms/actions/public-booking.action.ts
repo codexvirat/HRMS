@@ -5,7 +5,8 @@ import { revalidatePath } from 'next/cache';
 import { prisma } from '@/core/infrastructure/db/prisma';
 
 import { computeStayTotal } from '../data/pricing';
-import { getAvailableRooms } from '../data/reservations';
+import { getRoomTypeAvailability, soldOutNights } from '../data/availability';
+import { bookReservation } from '../data/book-reservation';
 import { getOrgBySlugForBooking } from '../data/public-booking';
 import { publicBookingSchema } from '../schemas/public-booking.schema';
 import type { ActionResult } from './action-result';
@@ -58,13 +59,16 @@ export async function submitPublicBooking(
   const checkInDate = new Date(parsed.data.checkInDate);
   const checkOutDate = new Date(parsed.data.checkOutDate);
 
-  const availableRooms = await getAvailableRooms(
+  // Fast, unlocked pre-check so a sold-out attempt doesn't create a guest
+  // row; bookReservation re-checks authoritatively under the lock.
+  const preCheck = await getRoomTypeAvailability(
+    prisma,
     org.id,
     parsed.data.roomTypeId,
     checkInDate,
     checkOutDate,
   );
-  if (availableRooms.length === 0) {
+  if (preCheck.length === 0 || soldOutNights(preCheck).length > 0) {
     return {
       success: false,
       error: 'That room type is no longer available for the selected dates.',
@@ -101,22 +105,28 @@ export async function submitPublicBooking(
     checkOutDate,
   );
 
-  const reservation = await prisma.reservation.create({
-    data: {
-      organizationId: org.id,
-      guestId,
-      roomTypeId: parsed.data.roomTypeId,
-      roomId: availableRooms[0].id,
-      checkInDate,
-      checkOutDate,
-      adults: parsed.data.adults,
-      children: parsed.data.children,
-      rateSnapshot: averageNightlyRate,
-      notes: 'Booked online',
-    },
+  // Availability is checked (and the row inserted) inside the room type's
+  // advisory lock — see bookReservation.
+  const booking = await bookReservation({
+    organizationId: org.id,
+    guestId,
+    roomTypeId: parsed.data.roomTypeId,
+    roomId: 'auto',
+    checkInDate,
+    checkOutDate,
+    adults: parsed.data.adults,
+    children: parsed.data.children,
+    rateSnapshot: averageNightlyRate,
+    notes: 'Booked online',
   });
+  if (!booking.ok) {
+    return {
+      success: false,
+      error: 'That room type is no longer available for the selected dates.',
+    };
+  }
 
   revalidatePath('/pms/reservations');
   revalidatePath('/dashboard');
-  return { success: true, reservationId: reservation.id };
+  return { success: true, reservationId: booking.reservationId };
 }

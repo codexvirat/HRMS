@@ -8,7 +8,7 @@ import { prisma } from '@/core/infrastructure/db/prisma';
 import { upsertCustomerFromContact } from '@/features/crm/actions/customer-sync.action';
 import { getOrganization, parseOrgSettings } from '@/features/admin/data/org-settings';
 
-import { getAvailableRooms } from '../data/reservations';
+import { bookReservation } from '../data/book-reservation';
 import { computeStayTotal } from '../data/pricing';
 import { computeGstAmount } from '../data/gst-math';
 import { reservationSchema } from '../schemas/reservation.schema';
@@ -19,6 +19,10 @@ const LOYALTY_POINTS_PER_CURRENCY_UNIT = 0.1; // 1 point per 10 spent
 // Standard SAC (Services Accounting Code) for "Room or unit accommodation
 // services provided by Hotels, INN, Guest House, Club, etc." under GST.
 const HOTEL_ACCOMMODATION_SAC = '996311';
+
+function formatDates(dates: Date[]): string {
+  return dates.map((d) => d.toISOString().slice(0, 10)).join(', ');
+}
 
 export async function createReservation(
   _prev: ActionResult | null,
@@ -58,20 +62,6 @@ export async function createReservation(
   const checkInDate = new Date(parsed.data.checkInDate);
   const checkOutDate = new Date(parsed.data.checkOutDate);
 
-  const availableRooms = await getAvailableRooms(
-    organizationId,
-    parsed.data.roomTypeId,
-    checkInDate,
-    checkOutDate,
-  );
-  if (!availableRooms.some((room) => room.id === parsed.data.roomId)) {
-    return {
-      success: false,
-      error: 'That room is no longer available for the selected dates.',
-      fieldErrors: { roomId: ['Not available for the selected dates.'] },
-    };
-  }
-
   const { averageNightlyRate } = await computeStayTotal(
     organizationId,
     parsed.data.roomTypeId,
@@ -79,20 +69,32 @@ export async function createReservation(
     checkOutDate,
   );
 
-  await prisma.reservation.create({
-    data: {
-      organizationId,
-      guestId: parsed.data.guestId,
-      roomTypeId: parsed.data.roomTypeId,
-      roomId: parsed.data.roomId,
-      checkInDate,
-      checkOutDate,
-      adults: parsed.data.adults,
-      children: parsed.data.children,
-      notes: parsed.data.notes || null,
-      rateSnapshot: averageNightlyRate,
-    },
+  const booking = await bookReservation({
+    organizationId,
+    guestId: parsed.data.guestId,
+    roomTypeId: parsed.data.roomTypeId,
+    roomId: parsed.data.roomId,
+    checkInDate,
+    checkOutDate,
+    adults: parsed.data.adults,
+    children: parsed.data.children,
+    notes: parsed.data.notes || null,
+    rateSnapshot: averageNightlyRate,
   });
+
+  if (!booking.ok) {
+    if (booking.reason === 'SOLD_OUT') {
+      return {
+        success: false,
+        error: `This room type is sold out on ${formatDates(booking.soldOutDates)}.`,
+      };
+    }
+    return {
+      success: false,
+      error: 'That room is no longer available for the selected dates.',
+      fieldErrors: { roomId: ['Not available for the selected dates.'] },
+    };
+  }
 
   revalidatePath('/pms/reservations');
   revalidatePath('/dashboard');

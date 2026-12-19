@@ -1,6 +1,8 @@
 import { prisma } from '@/core/infrastructure/db/prisma';
 
-const ACTIVE_STATUSES = ['CONFIRMED', 'CHECKED_IN'] as const;
+import { INVENTORY_HOLDING_STATUSES, type PrismaClientOrTx } from './availability';
+
+const ACTIVE_STATUSES = INVENTORY_HOLDING_STATUSES;
 
 export function getReservations(organizationId: string) {
   return prisma.reservation.findMany({
@@ -36,22 +38,30 @@ export function getReservationById(organizationId: string, id: string) {
   });
 }
 
-/** Rooms of the given type with no CONFIRMED/CHECKED_IN reservation overlapping the requested date range. */
+/**
+ * Rooms of the given type with no CONFIRMED/CHECKED_IN reservation assigned
+ * to them overlapping the requested date range — for picking a room number.
+ * This does NOT account for unassigned (per-type) reservations; use
+ * getRoomTypeAvailability (availability.ts) to decide whether the type can
+ * be sold at all. Pass `db` = the `tx` from withRoomTypeLock to read inside
+ * the locked transaction.
+ */
 export async function getAvailableRooms(
   organizationId: string,
   roomTypeId: string,
   checkInDate: Date,
   checkOutDate: Date,
   excludeReservationId?: string,
+  db: PrismaClientOrTx = prisma,
 ) {
-  const rooms = await prisma.room.findMany({
+  const rooms = await db.room.findMany({
     where: { organizationId, roomTypeId, status: { not: 'OUT_OF_ORDER' } },
     orderBy: { number: 'asc' },
   });
 
   if (rooms.length === 0) return [];
 
-  const conflicts = await prisma.reservation.findMany({
+  const conflicts = await db.reservation.findMany({
     where: {
       organizationId,
       roomId: { in: rooms.map((r) => r.id) },
