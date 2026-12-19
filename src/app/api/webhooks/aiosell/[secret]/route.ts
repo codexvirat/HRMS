@@ -20,13 +20,13 @@ function clientIp(request: NextRequest): string | null {
 /**
  * Aiosell reservation webhook (book / modify / cancel), one URL per hotel.
  *
- * Aiosell's docs show no signature or auth header, so the URL itself is the
- * credential: `/api/webhooks/aiosell/<webhookSecret>`, where the secret is
- * 32 random bytes generated in Integrations → Channels and stored in the
- * connection's credentials. It's compared in constant time and must belong
- * to the connection whose hotelCode matches the payload. Optional
- * AIOSELL_ALLOWED_IPS narrows it further.
- * TODO(aiosell §9.2): switch to a signature/fixed header if Aiosell offers one.
+ * The URL itself is the credential: `/api/webhooks/aiosell/<webhookSecret>`,
+ * where the secret is 32 random bytes generated in Integrations → Channels
+ * and stored in the connection's credentials. It's compared in constant time
+ * and must belong to the connection whose hotelCode matches the payload.
+ * Optional AIOSELL_ALLOWED_IPS narrows it further.
+ * Aiosell also sends `Authorization: Basic …`; when the connection's
+ * "verify Basic auth" setting is on it must match the saved credentials.
  *
  * Responds with the exact body Aiosell expects:
  * `{ "success": true, "message": "Reservation Updated Successfully" }`.
@@ -60,7 +60,11 @@ export async function POST(
     body && typeof body === 'object'
       ? String((body as { hotelCode?: unknown }).hotelCode ?? '')
       : '';
-  const connection = await findConnectionForWebhook(secret, hotelCode.trim());
+  const connection = await findConnectionForWebhook(
+    secret,
+    hotelCode.trim(),
+    request.headers.get('authorization'),
+  );
   if (!connection) {
     return fail('UNAUTHORIZED', 'Unknown webhook URL or hotel code', undefined, 401);
   }

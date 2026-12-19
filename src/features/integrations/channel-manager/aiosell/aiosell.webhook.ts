@@ -35,6 +35,7 @@ import {
   AIOSELL_ACK_MESSAGES,
   AIOSELL_PROVIDER,
   aiosellCredentialsSchema,
+  stripCardData,
   type AiosellReservationWebhook,
 } from './aiosell.schema';
 
@@ -66,12 +67,35 @@ export function secretsMatch(provided: string, expected: string): boolean {
 }
 
 /**
+ * Checks an `Authorization: Basic base64(user:pass)` header against the
+ * connection's Aiosell credentials, in constant time.
+ */
+export function basicAuthMatches(
+  header: string | null | undefined,
+  username: string,
+  password: string,
+): boolean {
+  const match = /^Basic\s+(.+)$/i.exec(header?.trim() ?? '');
+  if (!match) return false;
+  let decoded: string;
+  try {
+    decoded = Buffer.from(match[1], 'base64').toString('utf8');
+  } catch {
+    return false;
+  }
+  return secretsMatch(decoded, `${username}:${password}`);
+}
+
+/**
  * Finds the AIOSELL connection whose webhookSecret matches the URL secret
- * AND whose hotelCode matches the payload. Null → 401.
+ * AND whose hotelCode matches the payload — and, when the connection has
+ * verifyWebhookAuth on, whose username/password match the Basic auth header.
+ * Null → 401.
  */
 export async function findConnectionForWebhook(
   secret: string,
   hotelCode: string,
+  authorizationHeader?: string | null,
 ): Promise<{ organizationId: string; connectionId: string } | null> {
   if (!secret || !hotelCode) return null;
   const candidates = await prisma.channelConnection.findMany({
@@ -82,7 +106,12 @@ export async function findConnectionForWebhook(
   for (const candidate of candidates) {
     const parsed = aiosellCredentialsSchema.safeParse(candidate.credentials ?? {});
     // Compare against every candidate (no early exit) to keep timing flat.
-    if (parsed.success && secretsMatch(secret, parsed.data.webhookSecret) && !match) {
+    const ok =
+      parsed.success &&
+      secretsMatch(secret, parsed.data.webhookSecret) &&
+      (!parsed.data.verifyWebhookAuth ||
+        basicAuthMatches(authorizationHeader, parsed.data.username, parsed.data.password));
+    if (ok && !match) {
       match = { organizationId: candidate.organizationId, connectionId: candidate.id };
     }
   }
@@ -312,8 +341,10 @@ async function mapOrFail(
       link: '/integrations/channels',
     });
   }
-  // TODO(aiosell §9.4): confirm Aiosell's retry/alert behaviour for a 200
-  // with success:false versus a non-2xx.
+  // Aiosell retries a delivery it couldn't hand over 3× (15s apart); a 200
+  // with success:false is reported back rather than retried endlessly. The
+  // hourly reconcile re-imports it once the mapping is fixed.
+  // TODO(aiosell): confirm whether success:false triggers their retries.
   return { ok: false, outcome: { success: false, message: mapped.error, affected: [] } };
 }
 
@@ -558,7 +589,8 @@ export async function handleAiosellEvent(
       provider: AIOSELL_PROVIDER,
       action: payload.action,
       externalId: payload.bookingId,
-      payload: rawPayload as Prisma.InputJsonValue,
+      // Never persist OTA card data, even encrypted.
+      payload: stripCardData(rawPayload) as Prisma.InputJsonValue,
       status: 'RECEIVED',
     },
   });

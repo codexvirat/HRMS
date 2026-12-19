@@ -6,8 +6,8 @@ import { aiosellReservationWebhookSchema, type AiosellReservationWebhook } from 
 
 /**
  * Normalizes one item from the data endpoint into a webhook-shaped payload.
- * TODO(aiosell §9.5): item shape unconfirmed — assumed to mirror the webhook,
- * with a `status` ("Confirmed"/"Cancelled") instead of `action`.
+ * Per the docs, items mirror the Book webhook payload (with `action`); a
+ * `status` ("Cancelled") is also honoured when `action` is absent.
  */
 export function toWebhookPayload(
   item: unknown,

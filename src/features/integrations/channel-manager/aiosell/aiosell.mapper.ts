@@ -7,6 +7,7 @@ import { addDays, eachNight, toIsoDate } from '@/features/pms/data/stay-dates';
 import type {
   AiosellInventoryPush,
   AiosellInventoryUpdate,
+  AiosellNoShowChannel,
   AiosellRatesPush,
   AiosellRateUpdate,
   AiosellReservationWebhook,
@@ -137,8 +138,16 @@ export function externalIdForRoom(bookingId: string, index: number): string {
   return index === 0 ? bookingId : `${bookingId}#${index + 1}`;
 }
 
-export function isBookingDotCom(channelName: string | null | undefined): boolean {
-  return /booking\s*\.?\s*com/i.test(channelName ?? '');
+/**
+ * Aiosell no-show channel key for an OTA name, or null when Aiosell's
+ * no-show API doesn't support that channel (only Booking.com and
+ * MakeMyTrip/Goibibo — "gommt" — per apidocs.aiosell.com).
+ */
+export function noShowChannel(channelName: string | null | undefined): AiosellNoShowChannel | null {
+  const name = channelName ?? '';
+  if (/booking\s*\.?\s*com/i.test(name)) return 'booking.com';
+  if (/goibibo|make\s*my\s*trip|\bmmt\b|gommt|go-mmt/i.test(name)) return 'gommt';
+  return null;
 }
 
 export interface MappedGuest {
@@ -273,10 +282,8 @@ export function mapBookingPayload(
 }
 
 /**
- * Pulls the reservation list out of a `/api/v2/cm/data` response.
- * TODO(aiosell §9.5): the response envelope isn't documented — this accepts
- * a bare array or the array under `data` / `reservations` / `data.reservations`
- * until a real sandbox response confirms which.
+ * Pulls the reservation list out of a `/api/v2/cm/data` response. The docs
+ * show a bare array; `data` / `reservations` envelopes are accepted too.
  */
 export function extractReservationList(response: unknown): unknown[] {
   if (Array.isArray(response)) return response;

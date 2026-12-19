@@ -10,7 +10,7 @@ import { requireActiveOrganizationId } from '@/core/infrastructure/auth/session'
 import { prisma } from '@/core/infrastructure/db/prisma';
 import type { Prisma } from '@/generated/prisma/client';
 import { canManageOrgSettings } from '@/features/admin/data/permissions';
-import { addDays, toDateOnly, toIsoDate } from '@/features/pms/data/stay-dates';
+import { addDays, toDateOnly } from '@/features/pms/data/stay-dates';
 
 import {
   AIOSELL_DEFAULT_BASE_URL,
@@ -63,11 +63,12 @@ const settingsFormSchema = z.object({
   hotelCode: z.string(),
   partnerSlug: z.string(),
   baseUrl: z.string().trim(),
-  apiToken: z.string().trim(),
+  username: z.string().trim(),
+  password: z.string(),
 });
 
 /**
- * Saves Aiosell credentials. A blank API token keeps the stored one; a
+ * Saves Aiosell credentials. A blank password keeps the stored one; a
  * webhook secret is generated automatically on first save. Valid
  * credentials mark the connection CONNECTED, which turns on real-time sync.
  */
@@ -86,20 +87,20 @@ export async function saveAiosellSettings(
     hotelCode: formData.get('hotelCode') ?? '',
     partnerSlug: formData.get('partnerSlug') ?? '',
     baseUrl: formData.get('baseUrl') ?? '',
-    apiToken: formData.get('apiToken') ?? '',
+    username: formData.get('username') ?? '',
+    password: formData.get('password') ?? '',
   });
   const existing = storedCredentials(connection.credentials);
-  const clearToken = formData.get('clearApiToken') === 'on';
 
   const parsed = aiosellCredentialsSchema.safeParse({
     hotelCode: form.hotelCode,
     partnerSlug: form.partnerSlug,
     baseUrl: form.baseUrl || AIOSELL_DEFAULT_BASE_URL,
-    apiToken: clearToken
-      ? undefined
-      : form.apiToken || (typeof existing.apiToken === 'string' ? existing.apiToken : undefined),
+    username: form.username,
+    password: form.password || (typeof existing.password === 'string' ? existing.password : ''),
     webhookSecret:
       typeof existing.webhookSecret === 'string' ? existing.webhookSecret : newWebhookSecret(),
+    verifyWebhookAuth: formData.get('verifyWebhookAuth') === 'on',
   });
   if (!parsed.success) {
     return {
@@ -244,18 +245,23 @@ export async function saveAiosellRoomMappings(
   return { success: true };
 }
 
-/** "Test connection": fetch tomorrow's inventory from Aiosell. */
-export async function testAiosellConnection(): Promise<ActionResult> {
+export interface TestConnectionResult extends ActionResult {
+  /** Room code → its rate plan codes, as configured in Aiosell. */
+  roomCodes?: { roomCode: string; ratePlanCodes: string[] }[];
+}
+
+/**
+ * "Test connection": GET property_details with the saved credentials. On
+ * success also returns the hotel's Aiosell room / rate plan codes — exactly
+ * the values the room mapping table needs.
+ */
+export async function testAiosellConnection(): Promise<TestConnectionResult> {
   const auth = await requireOwnerOrAdmin();
   if ('error' in auth) return auth.error;
   const ctx = await getAiosellContext(auth.organizationId, { requireConnected: false });
   if (!ctx) return { success: false, error: 'Save valid Aiosell credentials first.' };
 
-  const tomorrow = toIsoDate(addDays(new Date(), 1));
-  const result = await ctx.client.fetchData('inventory', {
-    startDate: tomorrow,
-    endDate: tomorrow,
-  });
+  const result = await ctx.client.getPropertyDetails();
   await prisma.channelConnection.update({
     where: { id: ctx.connectionId },
     data: {
@@ -266,9 +272,23 @@ export async function testAiosellConnection(): Promise<ActionResult> {
     },
   });
   revalidatePath(CHANNELS_PATH);
-  return result.success
-    ? { success: true }
-    : { success: false, error: `Aiosell: ${result.error ?? 'request failed'}` };
+  if (!result.success) {
+    return { success: false, error: `Aiosell: ${result.error ?? 'request failed'}` };
+  }
+  const rooms = (result.data as { rooms?: unknown } | null)?.rooms;
+  const roomCodes = Array.isArray(rooms)
+    ? rooms.flatMap((room) => {
+        const r = room as { room_id?: unknown; rateplans?: unknown };
+        if (typeof r.room_id !== 'string') return [];
+        const plans = Array.isArray(r.rateplans)
+          ? r.rateplans
+              .map((p) => (p as { rateplan_id?: unknown }).rateplan_id)
+              .filter((id): id is string => typeof id === 'string')
+          : [];
+        return [{ roomCode: r.room_id, ratePlanCodes: plans }];
+      })
+    : [];
+  return { success: true, roomCodes };
 }
 
 async function pushNow(kind: 'inventory' | 'rates'): Promise<ActionResult> {

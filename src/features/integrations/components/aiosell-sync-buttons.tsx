@@ -29,7 +29,27 @@ export function AiosellSyncButtons({ connected }: { connected: boolean }) {
         variant="outline"
         size="sm"
         disabled={pending}
-        onClick={() => run(testAiosellConnection, 'Aiosell responded — connection works.')}
+        onClick={() =>
+          startTransition(async () => {
+            const result = await testAiosellConnection();
+            if (!result.success) {
+              toast.error(result.error ?? 'Something went wrong.');
+              return;
+            }
+            const codes = result.roomCodes ?? [];
+            toast.success('Connected to Aiosell.', {
+              description:
+                codes.length > 0
+                  ? `Room codes: ${codes
+                      .map(
+                        (c) => `${c.roomCode} (${c.ratePlanCodes.join(', ') || 'no rate plans'})`,
+                      )
+                      .join(' · ')}`
+                  : 'No rooms returned for this hotel code.',
+              duration: 20_000,
+            });
+          })
+        }
       >
         Test connection
       </Button>

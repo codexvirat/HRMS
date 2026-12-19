@@ -7,7 +7,7 @@ import {
   chunk,
   compressDailySeries,
   extractReservationList,
-  isBookingDotCom,
+  noShowChannel,
   mapBookingPayload,
   parseAiosellDate,
 } from './aiosell.mapper';
@@ -237,12 +237,14 @@ describe('helpers', () => {
     expect(parseAiosellDate(undefined)).toBeNull();
   });
 
-  it('isBookingDotCom recognises the usual spellings', () => {
-    expect(isBookingDotCom('Booking.com')).toBe(true);
-    expect(isBookingDotCom('BookingCom')).toBe(true);
-    expect(isBookingDotCom('booking com')).toBe(true);
-    expect(isBookingDotCom('MakeMyTrip')).toBe(false);
-    expect(isBookingDotCom(null)).toBe(false);
+  it('noShowChannel maps OTA names to the channels Aiosell supports', () => {
+    expect(noShowChannel('Booking.com')).toBe('booking.com');
+    expect(noShowChannel('BookingCom')).toBe('booking.com');
+    expect(noShowChannel('MakeMyTrip')).toBe('gommt');
+    expect(noShowChannel('Goibibo')).toBe('gommt');
+    expect(noShowChannel('MMT')).toBe('gommt');
+    expect(noShowChannel('Agoda')).toBeNull();
+    expect(noShowChannel(null)).toBeNull();
   });
 
   it('extractReservationList finds the array in the common envelopes', () => {

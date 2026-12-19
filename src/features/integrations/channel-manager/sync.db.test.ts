@@ -70,6 +70,8 @@ describe.skipIf(!canRun)('channel-manager sync (real database)', () => {
           hotelCode: 'SANDBOX-PMS',
           partnerSlug: 'hrms',
           baseUrl: 'https://aiosell.test',
+          username: 'u',
+          password: 'p',
           webhookSecret: 'x'.repeat(43),
         },
       },

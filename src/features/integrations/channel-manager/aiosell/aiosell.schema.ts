@@ -9,9 +9,10 @@ export const AIOSELL_DEFAULT_BASE_URL = 'https://live.aiosell.com';
  * redactCredentials() / the sync log's stripping instead.
  */
 export const aiosellCredentialsSchema = z.object({
-  // Aiosell hotel code (sandbox: "SANDBOX-PMS").
+  // Aiosell hotel code (sandbox: "sandbox-pms").
   hotelCode: z.string().trim().min(1, 'Hotel code is required').max(100),
-  // Path segment in Aiosell URLs, e.g. /api/v2/cm/update/{partnerSlug}.
+  // The {pms} path segment / partnerId Aiosell assigned this PMS, e.g.
+  // /api/v2/cm/update/{partnerSlug}. Sandbox: "sample-pms".
   partnerSlug: z
     .string()
     .trim()
@@ -25,12 +26,18 @@ export const aiosellCredentialsSchema = z.object({
     .refine((url) => url.startsWith('https://'), 'Must be an https:// URL')
     .transform((url) => url.replace(/\/+$/, ''))
     .default(AIOSELL_DEFAULT_BASE_URL),
-  // TODO(aiosell §9.1): Aiosell's public docs show no auth on PMS → Aiosell
-  // calls. Kept optional until they confirm the header name / scheme.
-  apiToken: z.string().trim().max(500).optional(),
+  // HTTP Basic credentials Aiosell issues to the PMS partner; every PMS →
+  // Aiosell call sends `Authorization: Basic base64(username:password)`
+  // (apidocs.aiosell.com). Sandbox: sandboxpms / sandboxpms.
+  username: z.string().trim().min(1, 'Username is required').max(200),
+  password: z.string().min(1, 'Password is required').max(500),
   // Random secret WE generate (32+ bytes, base64url) and embed in the
   // webhook URL we give Aiosell: /api/webhooks/aiosell/{webhookSecret}.
   webhookSecret: z.string().min(32, 'Webhook secret must be at least 32 characters'),
+  // Aiosell's docs: webhook deliveries carry `Authorization: Basic …` that the
+  // PMS should validate. Opt-in until the sandbox confirms they use the same
+  // username/password as above — a wrong guess would 401 real bookings.
+  verifyWebhookAuth: z.boolean().default(false),
 });
 
 export type AiosellCredentials = z.infer<typeof aiosellCredentialsSchema>;
@@ -39,7 +46,7 @@ export type AiosellCredentials = z.infer<typeof aiosellCredentialsSchema>;
 export function redactCredentials(credentials: Partial<AiosellCredentials>) {
   return {
     ...credentials,
-    apiToken: credentials.apiToken ? '••••' : undefined,
+    password: credentials.password ? '••••' : undefined,
     webhookSecret: credentials.webhookSecret ? '••••' : undefined,
   };
 }
@@ -52,8 +59,10 @@ export function redactCredentials(credentials: Partial<AiosellCredentials>) {
 // hotelCode and bookingId are required. Everything else is validated where
 // it's used (the mapper), so a surprising-but-harmless payload doesn't get
 // rejected wholesale.
-// TODO(aiosell §9.5): confirm exact `guest` field names and the `prices[]`
-// date field against a real sandbox payload (keep it in __fixtures__/).
+// Field names match apidocs.aiosell.com. Every guest.* field is optional
+// (OTAs mask or withhold them). Payloads may also carry `amount.commission`
+// / `tcs` / `tds` (kept via passthrough) and an AES-encrypted `creditCard`
+// block, which is never stored — see stripCardData().
 // ---------------------------------------------------------------------------
 
 const optionalString = z
@@ -182,10 +191,25 @@ export interface AiosellRatesPush {
   updates: AiosellRateUpdate[];
 }
 
+/** Channels Aiosell's no-show API supports. `gommt` = MakeMyTrip & Goibibo. */
+export type AiosellNoShowChannel = 'booking.com' | 'gommt';
+
 export interface AiosellNoShowPush {
-  hotelId: string;
+  hotelCode: string;
   bookingId: string;
-  partner: string;
+  channel: AiosellNoShowChannel;
+}
+
+/**
+ * Removes the OTA-shared card block (`creditCard`, AES-encrypted) before a
+ * payload is stored or shown. This PMS doesn't collect OTA payments (out of
+ * scope), so card data is never persisted — not even encrypted.
+ */
+export function stripCardData(payload: unknown): unknown {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
+  const { creditCard: _card, ...rest } = payload as Record<string, unknown>;
+  void _card;
+  return rest;
 }
 
 export type AiosellDataType = 'reservation' | 'inventory' | 'rates';

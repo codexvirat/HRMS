@@ -75,7 +75,9 @@ export default async function IntegrationsChannelsPage() {
               hotelCode={aiosell.hotelCode}
               partnerSlug={aiosell.partnerSlug}
               baseUrl={aiosell.baseUrl}
-              hasApiToken={aiosell.hasApiToken}
+              username={aiosell.username}
+              hasPassword={aiosell.hasPassword}
+              verifyWebhookAuth={aiosell.verifyWebhookAuth}
               maskedWebhookUrl={aiosell.maskedWebhookUrl}
             />
           </CardHeader>

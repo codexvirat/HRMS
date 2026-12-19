@@ -91,6 +91,8 @@ test('channel manager: last-room lock, Aiosell setup, OTA booking, room assignme
   await page.getByRole('button', { name: 'Configure' }).click();
   await page.getByLabel('Hotel code').fill(hotelCode);
   await page.getByLabel('Partner slug').fill('hrms');
+  await page.getByLabel('API username').fill('e2e-user');
+  await page.getByLabel('API password').fill('e2e-pass');
   await page.getByLabel('Base URL').fill('https://localhost:9');
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByText('Aiosell settings saved.')).toBeVisible({ timeout: 10_000 });

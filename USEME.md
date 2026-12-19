@@ -366,27 +366,31 @@ Nothing goes in `.env` for this — everything is set up per hotel inside the ap
 
 **One-time setup (owner/admin):**
 
-1. **Get an Aiosell account** for the hotel. Aiosell gives you a **hotel code** and the
-   **partner slug** for this PMS (sandbox hotel code: `SANDBOX-PMS`). Ask them whether an
-   API token is needed — if so, they'll give you one.
+1. **Get Aiosell partner access.** Aiosell gives you an **API username and password**, the
+   **partner slug** for this PMS, and the hotel's **hotel code**. For testing, Aiosell's
+   public sandbox uses username/password `sandboxpms` / `sandboxpms`, partner slug
+   `sample-pms` and hotel code `sandbox-pms` (see https://apidocs.aiosell.com).
 2. **In each OTA's extranet** (MakeMyTrip/Goibibo InGo-MMT, Booking.com, Agoda YCS…),
    select **Aiosell** as your channel manager and finish the connection Aiosell walks you
    through. Until this is done, that OTA won't send bookings.
 3. **In this app**, go to **Integrations → Channels → Add channel → Aiosell (Channel
-   Manager)**, then **Configure**. Enter the hotel code, partner slug (and token if you
-   have one). Keep the base URL as `https://live.aiosell.com` unless Aiosell says
+   Manager)**, then **Configure**. Enter the hotel code, partner slug, API username and
+   password. Keep the base URL as `https://live.aiosell.com` unless Aiosell says
    otherwise.
 4. Click **Generate webhook URL**, copy the URL it shows
    (`https://<your-app>/api/webhooks/aiosell/<long-secret>`), and give it to Aiosell as
    your reservation webhook. Treat it like a password: anyone with it could send fake
    bookings. To rotate it, generate a new one and send Aiosell the new URL.
-5. **Map your room types.** In the **Room mapping** table on the same page, type the
-   **room code** (e.g. `DELUXE`) and **rate plan code** (e.g. `EP`) exactly as they are set
-   up in Aiosell, for every room type you sell online. Room types without a code are
-   never sent to OTAs, and an OTA booking for an unmapped code is **not imported** — you'll
-   get a notification "Unmapped Aiosell room code …". Fix the mapping, then ask Aiosell
-   to resend the booking (or wait for the hourly reconcile).
-6. Click **Test connection**, then **Push inventory now** and **Push rates now**. Every call
+5. Click **Test connection**. If it works, the message lists the hotel's room codes and
+   rate plan codes exactly as Aiosell has them (e.g. `executive` with `executive-s-ep`,
+   `executive-d-ep`).
+6. **Map your room types.** In the **Room mapping** table on the same page, enter the
+   **room code** and **rate plan code** from that list for every room type you sell
+   online. Room types without a code are never sent to OTAs, and an OTA booking for an
+   unmapped code is **not imported** — you'll get a notification "Unmapped Aiosell room
+   code …". Fix the mapping, then ask Aiosell to resend the booking (or wait for the
+   hourly reconcile).
+7. Click **Push inventory now** and **Push rates now**. Every call
    is listed in the **Sync log** at the bottom of the page.
 
 **Day to day:**
@@ -402,8 +406,10 @@ Nothing goes in `.env` for this — everything is set up per hotel inside the ap
   every site, but the guest's booking on the OTA stays — cancel it in that OTA's extranet
   too (Aiosell will then send the cancellation, which is ignored as already done).
 - **No-shows:** on or after the arrival date, use **Mark no-show** on a confirmed
-  reservation. For Booking.com bookings this is also reported to Booking.com (so you
-  aren't charged commission).
+  reservation. For Booking.com, MakeMyTrip and Goibibo bookings this is also reported to
+  the OTA through Aiosell (so you aren't charged commission).
+- **Card details:** some OTAs (e.g. Booking.com) send the guest's card in encrypted form.
+  This app never stores it — collect payment through the OTA's extranet.
 
 **Scheduled jobs.** This app has no built-in scheduler, so two endpoints must be called
 from outside (OS crontab, GitHub Actions, Vercel Cron…). Both use an API key from
@@ -431,10 +437,14 @@ Example crontab:
 Optional hardening: set `AIOSELL_ALLOWED_IPS` in `.env` to Aiosell's outbound IPs
 (comma-separated) to reject webhook calls from anywhere else.
 
-> **Before going live,** confirm with Aiosell: the auth scheme for calls to them (if any),
-> whether they can sign webhooks or send from fixed IPs, your partner slug and hotel code,
-> what they expect when we can't map a room code, the exact field names in their booking
-> payload, and their rate limit. These are marked `TODO(aiosell §9…)` in the code.
+Aiosell allows **40 API calls per minute per hotel**. Real-time updates, the nightly
+resync and the hourly reconcile stay well under it; if it's ever exceeded, the app
+waits and retries once, and the nightly resync repairs anything missed.
+
+> **Before going live,** confirm with Aiosell: which credentials their webhook's
+> `Authorization: Basic` header carries (so the app can verify it), their outbound IPs
+> (for `AIOSELL_ALLOWED_IPS`), and whether a `success:false` reply makes them retry.
+> These are marked `TODO(aiosell)` in the code.
 
 ---
 

@@ -87,7 +87,14 @@ describe.skipIf(!canRun)('Aiosell webhook processing (real database)', () => {
         organizationId: orgId,
         channel: 'AIOSELL',
         status: 'CONNECTED',
-        credentials: { hotelCode, partnerSlug: 'hrms', baseUrl: 'https://x.test', webhookSecret },
+        credentials: {
+          hotelCode,
+          partnerSlug: 'hrms',
+          baseUrl: 'https://x.test',
+          username: 'u',
+          password: 'p',
+          webhookSecret,
+        },
       },
     });
   });
@@ -124,6 +131,35 @@ describe.skipIf(!canRun)('Aiosell webhook processing (real database)', () => {
     expect(await webhook.findConnectionForWebhook(webhookSecret, 'OTHER-HOTEL')).toBeNull();
   });
 
+  it('enforces the Basic auth header only when verifyWebhookAuth is on', async () => {
+    const good = `Basic ${Buffer.from('u:p').toString('base64')}`;
+    const bad = `Basic ${Buffer.from('u:wrong').toString('base64')}`;
+    // Off (default): header ignored.
+    expect(await webhook.findConnectionForWebhook(webhookSecret, hotelCode, bad)).not.toBeNull();
+
+    const conn = await prisma.channelConnection.findFirstOrThrow({
+      where: { organizationId: orgId, channel: 'AIOSELL' },
+    });
+    await prisma.channelConnection.update({
+      where: { id: conn.id },
+      data: {
+        credentials: { ...(conn.credentials as object), verifyWebhookAuth: true },
+      },
+    });
+    try {
+      expect(await webhook.findConnectionForWebhook(webhookSecret, hotelCode, good)).toMatchObject({
+        organizationId: orgId,
+      });
+      expect(await webhook.findConnectionForWebhook(webhookSecret, hotelCode, bad)).toBeNull();
+      expect(await webhook.findConnectionForWebhook(webhookSecret, hotelCode, null)).toBeNull();
+    } finally {
+      await prisma.channelConnection.update({
+        where: { id: conn.id },
+        data: { credentials: conn.credentials as object },
+      });
+    }
+  });
+
   it('book creates an unassigned OTA reservation that blocks inventory', async () => {
     const outcome = await webhook.handleAiosellEvent(
       orgId,
@@ -152,6 +188,15 @@ describe.skipIf(!canRun)('Aiosell webhook processing (real database)', () => {
       orderBy: { receivedAt: 'desc' },
     });
     expect(event?.status).toBe('PROCESSED');
+  });
+
+  it('never stores OTA card data from the payload', async () => {
+    const payload = { ...bookSample, bookingId: 'CARD-1', creditCard: { cardNumber: 'enc-123' } };
+    await webhook.handleAiosellEvent(orgId, parse(payload), payload);
+    const event = await prisma.channelWebhookEvent.findFirstOrThrow({
+      where: { organizationId: orgId, externalId: 'CARD-1' },
+    });
+    expect(JSON.stringify(event.payload)).not.toContain('enc-123');
   });
 
   it('a duplicate book is idempotent', async () => {

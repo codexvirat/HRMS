@@ -8,6 +8,7 @@ import {
   aiosellCredentialsSchema,
   aiosellReservationWebhookSchema,
   redactCredentials,
+  stripCardData,
 } from './aiosell.schema';
 
 const secret = 'x'.repeat(43);
@@ -15,12 +16,13 @@ const secret = 'x'.repeat(43);
 describe('aiosellCredentialsSchema', () => {
   it('accepts sandbox credentials and defaults the base URL', () => {
     const parsed = aiosellCredentialsSchema.parse({
-      hotelCode: 'SANDBOX-PMS',
-      partnerSlug: 'hrms',
+      hotelCode: 'sandbox-pms',
+      partnerSlug: 'sample-pms',
+      username: 'sandboxpms',
+      password: 'sandboxpms',
       webhookSecret: secret,
     });
     expect(parsed.baseUrl).toBe(AIOSELL_DEFAULT_BASE_URL);
-    expect(parsed.apiToken).toBeUndefined();
   });
 
   it('strips a trailing slash from the base URL', () => {
@@ -28,13 +30,21 @@ describe('aiosellCredentialsSchema', () => {
       hotelCode: 'H1',
       partnerSlug: 'hrms',
       baseUrl: 'https://sandbox.aiosell.com/',
+      username: 'u',
+      password: 'p',
       webhookSecret: secret,
     });
     expect(parsed.baseUrl).toBe('https://sandbox.aiosell.com');
   });
 
   it('rejects a non-https base URL, a short secret and a slug with slashes', () => {
-    const base = { hotelCode: 'H1', partnerSlug: 'hrms', webhookSecret: secret };
+    const base = {
+      hotelCode: 'H1',
+      partnerSlug: 'hrms',
+      username: 'u',
+      password: 'p',
+      webhookSecret: secret,
+    };
     expect(aiosellCredentialsSchema.safeParse({ ...base, baseUrl: 'http://x.com' }).success).toBe(
       false,
     );
@@ -46,10 +56,16 @@ describe('aiosellCredentialsSchema', () => {
     );
   });
 
-  it('requires hotelCode', () => {
-    expect(
-      aiosellCredentialsSchema.safeParse({ partnerSlug: 'hrms', webhookSecret: secret }).success,
-    ).toBe(false);
+  it.each(['hotelCode', 'username', 'password'])('requires %s', (field) => {
+    const full: Record<string, string> = {
+      hotelCode: 'H1',
+      partnerSlug: 'hrms',
+      username: 'u',
+      password: 'p',
+      webhookSecret: secret,
+    };
+    delete full[field];
+    expect(aiosellCredentialsSchema.safeParse(full).success).toBe(false);
   });
 });
 
@@ -58,10 +74,12 @@ describe('redactCredentials', () => {
     const redacted = redactCredentials({
       hotelCode: 'H1',
       partnerSlug: 'hrms',
-      apiToken: 'tok',
+      username: 'u',
+      password: 'pw-secret',
       webhookSecret: secret,
     });
-    expect(redacted).toMatchObject({ hotelCode: 'H1', apiToken: '••••', webhookSecret: '••••' });
+    expect(redacted).toMatchObject({ hotelCode: 'H1', password: '••••', webhookSecret: '••••' });
+    expect(JSON.stringify(redacted)).not.toContain('pw-secret');
     expect(JSON.stringify(redacted)).not.toContain(secret);
   });
 });
@@ -127,5 +145,14 @@ describe('aiosellReservationWebhookSchema', () => {
     expect(parsed.amount?.amountAfterTax).toBe(1500.5);
     expect(parsed.rooms?.[0]?.occupancy?.adults).toBe(2);
     expect(parsed.rooms?.[0]?.prices?.[0]?.sellRate).toBe(1000);
+  });
+});
+
+describe('stripCardData', () => {
+  it('drops the creditCard block and keeps everything else', () => {
+    const stripped = stripCardData({ ...bookSample, creditCard: { cardNumber: 'abc' } });
+    expect(stripped).not.toHaveProperty('creditCard');
+    expect(stripped).toMatchObject({ bookingId: 'MMT-0001' });
+    expect(stripCardData(null)).toBeNull();
   });
 });

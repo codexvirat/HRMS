@@ -36,20 +36,20 @@ export async function reconcileAiosell(organizationId: string): Promise<Reconcil
   if (!ctx) return summary;
   summary.configured = true;
 
+  // One inclusive window covering recent and upcoming stays. Aiosell
+  // retries failed webhooks only 3× (15s apart) and recommends this fetch
+  // as the backup. Mind the 40 calls/min/hotel limit: this is one call.
   const today = toDateOnly(new Date());
-  // TODO(aiosell §9): parameter names for the date filter are unconfirmed.
-  const windows = [
-    { startDate: toIsoDate(today), endDate: toIsoDate(addDays(today, 30)), dateType: 'checkin' },
-    { startDate: toIsoDate(addDays(today, -2)), endDate: toIsoDate(today), dateType: 'booking' },
-  ];
+  const window = {
+    startDate: toIsoDate(addDays(today, -2)),
+    endDate: toIsoDate(addDays(today, 30)),
+  };
 
   const payloads = new Map<string, AiosellReservationWebhook>();
-  for (const window of windows) {
-    const result = await ctx.client.fetchData('reservation', window);
-    if (!result.success) {
-      summary.errors.push(`fetch ${window.dateType}: ${result.error ?? 'failed'}`);
-      continue;
-    }
+  const result = await ctx.client.fetchData('reservation', window);
+  if (!result.success) {
+    summary.errors.push(`fetch reservations: ${result.error ?? 'failed'}`);
+  } else {
     for (const item of extractReservationList(result.data)) {
       const payload = toWebhookPayload(item, ctx.credentials.hotelCode);
       if (payload) payloads.set(payload.bookingId, payload);

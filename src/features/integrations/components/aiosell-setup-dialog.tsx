@@ -28,13 +28,17 @@ export function AiosellSetupDialog({
   hotelCode,
   partnerSlug,
   baseUrl,
-  hasApiToken,
+  username,
+  hasPassword,
+  verifyWebhookAuth,
   maskedWebhookUrl,
 }: {
   hotelCode: string;
   partnerSlug: string;
   baseUrl: string;
-  hasApiToken: boolean;
+  username: string;
+  hasPassword: boolean;
+  verifyWebhookAuth: boolean;
   maskedWebhookUrl: string | null;
 }) {
   const [open, setOpen] = useState(false);
@@ -95,7 +99,7 @@ export function AiosellSetupDialog({
               id="aiosell-hotel-code"
               name="hotelCode"
               defaultValue={hotelCode}
-              placeholder="SANDBOX-PMS"
+              placeholder="sandbox-pms"
               required
             />
             <FieldError errors={state?.fieldErrors?.hotelCode} />
@@ -106,7 +110,7 @@ export function AiosellSetupDialog({
               id="aiosell-partner-slug"
               name="partnerSlug"
               defaultValue={partnerSlug}
-              placeholder="Given to you by Aiosell"
+              placeholder="Assigned by Aiosell (sandbox: sample-pms)"
               required
             />
             <FieldError errors={state?.fieldErrors?.partnerSlug} />
@@ -116,26 +120,34 @@ export function AiosellSetupDialog({
             <Input id="aiosell-base-url" name="baseUrl" defaultValue={baseUrl} />
             <FieldError errors={state?.fieldErrors?.baseUrl} />
           </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="aiosell-api-token">API token (optional)</Label>
-            <Input
-              id="aiosell-api-token"
-              name="apiToken"
-              type="password"
-              autoComplete="off"
-              placeholder={
-                hasApiToken
-                  ? '•••••••• (saved — leave blank to keep)'
-                  : 'Only if Aiosell gave you one'
-              }
-            />
-            {hasApiToken && (
-              <label className="text-muted-foreground flex items-center gap-2 text-xs">
-                <input type="checkbox" name="clearApiToken" /> Remove the saved token
-              </label>
-            )}
-            <FieldError errors={state?.fieldErrors?.apiToken} />
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="aiosell-username">API username</Label>
+              <Input
+                id="aiosell-username"
+                name="username"
+                defaultValue={username}
+                autoComplete="off"
+                required
+              />
+              <FieldError errors={state?.fieldErrors?.username} />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="aiosell-password">API password</Label>
+              <Input
+                id="aiosell-password"
+                name="password"
+                type="password"
+                autoComplete="new-password"
+                placeholder={hasPassword ? '•••••••• (saved)' : ''}
+                required={!hasPassword}
+              />
+              <FieldError errors={state?.fieldErrors?.password} />
+            </div>
           </div>
+          <p className="text-muted-foreground -mt-2 text-xs">
+            Issued by Aiosell. Leave the password blank to keep the saved one.
+          </p>
 
           <div className="grid gap-1.5 rounded-lg border p-3">
             <Label>Reservation webhook URL (give this to Aiosell)</Label>
@@ -156,6 +168,19 @@ export function AiosellSetupDialog({
                 {maskedWebhookUrl ?? 'Not generated yet.'}
               </p>
             )}
+            <label className="text-muted-foreground flex items-start gap-2 text-xs">
+              <input
+                type="checkbox"
+                name="verifyWebhookAuth"
+                defaultChecked={verifyWebhookAuth}
+                className="mt-0.5"
+              />
+              <span>
+                Also require Aiosell&apos;s Basic auth header (same username/password) on incoming
+                bookings. Turn on only after a sandbox booking confirms Aiosell sends these
+                credentials — otherwise real bookings would be rejected.
+              </span>
+            </label>
             <Button
               type="button"
               variant="secondary"

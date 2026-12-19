@@ -2,25 +2,34 @@
  * Thin HTTP client for Aiosell's PMS-facing API. Never throws: every call
  * resolves to an AiosellCallResult and is written to the sync log (request
  * body + response, with no credentials — the URL carries only the partner
- * slug and the optional token goes in a header that is never logged).
+ * slug, and the Basic auth header is never logged).
  *
- * Endpoints are from Aiosell's public docs — confirm in the sandbox (§9).
+ * Endpoints, auth and limits follow apidocs.aiosell.com.
  */
 import { chunk } from './aiosell.mapper';
 import type {
   AiosellCredentials,
   AiosellDataType,
   AiosellInventoryPush,
+  AiosellNoShowChannel,
   AiosellNoShowPush,
   AiosellRatesPush,
 } from './aiosell.schema';
 
 export type AiosellSyncKind =
-  'INVENTORY' | 'RATES' | 'NOSHOW' | 'FETCH_RESERVATIONS' | 'FETCH_INVENTORY' | 'FETCH_RATES';
+  | 'INVENTORY'
+  | 'RATES'
+  | 'NOSHOW'
+  | 'FETCH_RESERVATIONS'
+  | 'FETCH_INVENTORY'
+  | 'FETCH_RATES'
+  | 'PROPERTY_DETAILS';
+
+type HttpMethod = 'GET' | 'POST';
 
 export interface SyncLogEntry {
   kind: AiosellSyncKind;
-  request: { method: 'POST'; path: string; body: unknown };
+  request: { method: HttpMethod; path: string; body: unknown };
   response: unknown;
   success: boolean;
   error?: string;
@@ -43,11 +52,13 @@ export interface AiosellClientDeps {
 
 const TIMEOUT_MS = 10_000;
 const RETRY_DELAY_MS = 500;
-// TODO(aiosell §9.6): docs mention ~30 updates/sec. Until Aiosell confirms
-// what counts as an "update", cap each request at 30 updates[] entries and
-// space chunked requests just over a second apart.
-export const MAX_UPDATES_PER_REQUEST = 30;
-const CHUNK_SPACING_MS = 1_100;
+// Aiosell rate limit: 40 calls per minute per hotel code, across all
+// endpoints; over it → 429. A date range is one updates[] entry, so a full
+// 365-day push is usually a single call; very large pushes are split and
+// spaced 1.6s apart (≤ ~37 calls/min).
+export const MAX_UPDATES_PER_REQUEST = 200;
+const CHUNK_SPACING_MS = 1_600;
+const RATE_LIMIT_BACKOFF_MS = 5_000;
 const MAX_LOGGED_RESPONSE_CHARS = 20_000;
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -78,19 +89,16 @@ export class AiosellClient {
     return this.postChunked('RATES', `/api/v2/cm/update-rates/${this.slug}`, payload);
   }
 
-  /** Booking.com no-show. TODO(aiosell §9): confirm hotelId = our hotelCode. */
-  pushNoShow(bookingId: string, partner = 'booking.com'): Promise<AiosellCallResult> {
-    const body: AiosellNoShowPush = { hotelId: this.credentials.hotelCode, bookingId, partner };
-    return this.post('NOSHOW', '/api/v2/cm/noshow', body);
+  /** No-show for a Booking.com or MakeMyTrip/Goibibo ("gommt") booking. */
+  pushNoShow(bookingId: string, channel: AiosellNoShowChannel): Promise<AiosellCallResult> {
+    const body: AiosellNoShowPush = { hotelCode: this.credentials.hotelCode, bookingId, channel };
+    return this.post('NOSHOW', `/api/v2/cm/marknoshow/${this.slug}`, body);
   }
 
-  /**
-   * TODO(aiosell §9): the request parameters of the data endpoint beyond
-   * `type` aren't documented publicly — startDate/endDate are a best guess.
-   */
+  /** Inventory / rates / reservations for an inclusive date window. */
   fetchData(
     type: AiosellDataType,
-    params: { startDate: string; endDate: string } & Record<string, unknown>,
+    params: { startDate: string; endDate: string },
   ): Promise<AiosellCallResult> {
     const kind: AiosellSyncKind =
       type === 'reservation'
@@ -99,10 +107,26 @@ export class AiosellClient {
           ? 'FETCH_INVENTORY'
           : 'FETCH_RATES';
     return this.post(kind, `/api/v2/cm/data/${this.slug}`, {
-      hotelCode: this.credentials.hotelCode,
       type,
-      ...params,
+      hotelCode: this.credentials.hotelCode,
+      startDate: params.startDate,
+      endDate: params.endDate,
     });
+  }
+
+  /**
+   * Property configuration: the hotel's room_id / rateplan_id codes (what
+   * cmRoomCode / cmRatePlanCode must match) and connected channels. Used by
+   * "Test connection".
+   */
+  getPropertyDetails(): Promise<AiosellCallResult> {
+    const hotel = encodeURIComponent(this.credentials.hotelCode);
+    return this.request(
+      'GET',
+      'PROPERTY_DETAILS',
+      `/api/v2/cm/property_details/${hotel}?partnerId=${this.slug}`,
+      undefined,
+    );
   }
 
   private get slug(): string {
@@ -128,11 +152,15 @@ export class AiosellClient {
       : { success: false, status: last.status, error: errors.join('; ') };
   }
 
-  private async post(kind: AiosellSyncKind, path: string, body: unknown) {
-    let result = await this.attempt(path, body);
+  private post(kind: AiosellSyncKind, path: string, body: unknown) {
+    return this.request('POST', kind, path, body);
+  }
+
+  private async request(method: HttpMethod, kind: AiosellSyncKind, path: string, body: unknown) {
+    let result = await this.attempt(method, path, body);
     if (!result.success && result.retryable) {
-      await this.sleep(RETRY_DELAY_MS);
-      result = await this.attempt(path, body);
+      await this.sleep(result.status === 429 ? RATE_LIMIT_BACKOFF_MS : RETRY_DELAY_MS);
+      result = await this.attempt(method, path, body);
     }
     const { retryable: _retryable, ...outcome } = result;
     void _retryable;
@@ -140,7 +168,7 @@ export class AiosellClient {
     try {
       await this.deps.log({
         kind,
-        request: { method: 'POST', path, body },
+        request: { method, path, body: body ?? null },
         response: truncateForLog(outcome.data),
         success: outcome.success,
         error: outcome.error,
@@ -152,22 +180,26 @@ export class AiosellClient {
   }
 
   private async attempt(
+    method: HttpMethod,
     path: string,
     body: unknown,
   ): Promise<AiosellCallResult & { retryable: boolean }> {
+    const basic = Buffer.from(
+      `${this.credentials.username}:${this.credentials.password}`,
+      'utf8',
+    ).toString('base64');
     const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
       Accept: 'application/json',
+      Authorization: `Basic ${basic}`,
+      ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
     };
-    // TODO(aiosell §9.1): header name/scheme unconfirmed; Bearer is a guess.
-    if (this.credentials.apiToken) headers.Authorization = `Bearer ${this.credentials.apiToken}`;
 
     let response: Response;
     try {
       response = await this.fetchImpl(`${this.credentials.baseUrl}${path}`, {
-        method: 'POST',
+        method,
         headers,
-        body: JSON.stringify(body),
+        body: method === 'POST' ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch (error) {
@@ -189,7 +221,7 @@ export class AiosellClient {
         status: response.status,
         data,
         error: `HTTP ${response.status}${aiosellMessage(data) ? `: ${aiosellMessage(data)}` : ''}`,
-        retryable: response.status >= 500,
+        retryable: response.status >= 500 || response.status === 429,
       };
     }
 

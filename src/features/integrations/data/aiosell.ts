@@ -14,7 +14,9 @@ export function stripSecrets(value: unknown, depth = 0): unknown {
   return Object.fromEntries(
     Object.entries(value as Record<string, unknown>).map(([key, v]) => [
       key,
-      /secret|token|password|api[-_]?key|authorization/i.test(key)
+      /secret|token|password|api[-_]?key|authorization|credit[-_]?card|card[-_]?number|cvv/i.test(
+        key,
+      )
         ? '••••'
         : stripSecrets(v, depth + 1),
     ]),
@@ -27,7 +29,9 @@ export interface AiosellSetup {
   hotelCode: string;
   partnerSlug: string;
   baseUrl: string;
-  hasApiToken: boolean;
+  username: string;
+  hasPassword: boolean;
+  verifyWebhookAuth: boolean;
   /** Masked — the full URL is only ever shown right after generating it. */
   maskedWebhookUrl: string | null;
   roomTypes: {
@@ -58,7 +62,9 @@ export async function getAiosellSetup(organizationId: string): Promise<AiosellSe
     hotelCode: str('hotelCode'),
     partnerSlug: str('partnerSlug'),
     baseUrl: str('baseUrl') || AIOSELL_DEFAULT_BASE_URL,
-    hasApiToken: Boolean(str('apiToken')),
+    username: str('username'),
+    hasPassword: Boolean(str('password')),
+    verifyWebhookAuth: creds.verifyWebhookAuth === true,
     maskedWebhookUrl: secret ? webhookUrlFor(`${secret.slice(0, 4)}••••••••`) : null,
     roomTypes,
   };

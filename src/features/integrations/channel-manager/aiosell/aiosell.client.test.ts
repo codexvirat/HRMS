@@ -7,7 +7,9 @@ const credentials: AiosellCredentials = {
   hotelCode: 'SANDBOX-PMS',
   partnerSlug: 'hrms',
   baseUrl: 'https://live.aiosell.com',
-  apiToken: 'super-secret-token',
+  username: 'sandboxpms',
+  password: 'super-secret-token',
+  verifyWebhookAuth: false,
   webhookSecret: 'w'.repeat(43),
 };
 
@@ -52,9 +54,13 @@ describe('AiosellClient', () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('https://live.aiosell.com/api/v2/cm/update/hrms');
     expect(JSON.parse(init.body as string)).toEqual(inventory);
+    expect((init.headers as Record<string, string>).Authorization).toBe(
+      `Basic ${Buffer.from('sandboxpms:super-secret-token').toString('base64')}`,
+    );
     expect(logs).toHaveLength(1);
     expect(logs[0]).toMatchObject({ kind: 'INVENTORY', success: true });
     expect(JSON.stringify(logs)).not.toContain('super-secret-token');
+    expect(JSON.stringify(logs)).not.toContain('Basic ');
     expect(JSON.stringify(logs)).not.toContain(credentials.webhookSecret);
   });
 
@@ -74,21 +80,55 @@ describe('AiosellClient', () => {
         },
       ],
     });
-    await client.pushNoShow('BDC-1');
+    await client.pushNoShow('BDC-1', 'gommt');
     await client.fetchData('reservation', { startDate: '2026-12-20', endDate: '2026-12-21' });
 
     const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
     expect(calls.map(([url]) => url)).toEqual([
       'https://live.aiosell.com/api/v2/cm/update-rates/hrms',
-      'https://live.aiosell.com/api/v2/cm/noshow',
+      'https://live.aiosell.com/api/v2/cm/marknoshow/hrms',
       'https://live.aiosell.com/api/v2/cm/data/hrms',
     ]);
     expect(JSON.parse(calls[1][1].body as string)).toEqual({
-      hotelId: 'SANDBOX-PMS',
+      hotelCode: 'SANDBOX-PMS',
       bookingId: 'BDC-1',
-      partner: 'booking.com',
+      channel: 'gommt',
     });
-    expect(JSON.parse(calls[2][1].body as string)).toMatchObject({ type: 'reservation' });
+    expect(JSON.parse(calls[2][1].body as string)).toEqual({
+      type: 'reservation',
+      hotelCode: 'SANDBOX-PMS',
+      startDate: '2026-12-20',
+      endDate: '2026-12-21',
+    });
+  });
+
+  it('fetches property details with a GET and no body', async () => {
+    const { client, fetchMock } = setup([jsonResponse({ hotel_id: 'SANDBOX-PMS', rooms: [] })]);
+    const result = await client.getPropertyDetails();
+    expect(result.success).toBe(true);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(
+      'https://live.aiosell.com/api/v2/cm/property_details/SANDBOX-PMS?partnerId=hrms',
+    );
+    expect(init.method).toBe('GET');
+    expect(init.body).toBeUndefined();
+  });
+
+  it('backs off and retries once on 429 (rate limit)', async () => {
+    const sleeps: number[] = [];
+    const responses = [
+      jsonResponse({ message: 'slow down' }, 429),
+      jsonResponse({ success: true }),
+    ];
+    const client = new AiosellClient(credentials, {
+      fetch: (async () => responses.shift()!) as unknown as typeof fetch,
+      log: async () => undefined,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
+    expect((await client.pushInventory(inventory)).success).toBe(true);
+    expect(sleeps).toEqual([5_000]);
   });
 
   it('retries once on a network error', async () => {

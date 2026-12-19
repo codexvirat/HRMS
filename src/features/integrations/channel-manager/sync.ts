@@ -14,7 +14,7 @@ import { computeStayTotal } from '@/features/pms/data/pricing';
 import { addDays, toDateOnly, toIsoDate } from '@/features/pms/data/stay-dates';
 
 import { AiosellClient, type AiosellCallResult, type SyncLogEntry } from './aiosell/aiosell.client';
-import { buildInventoryPush, buildRatesPush, isBookingDotCom } from './aiosell/aiosell.mapper';
+import { buildInventoryPush, buildRatesPush, noShowChannel } from './aiosell/aiosell.mapper';
 import {
   AIOSELL_PROVIDER,
   aiosellCredentialsSchema,
@@ -268,19 +268,23 @@ export function pushInventoryForHorizon(organizationId: string, roomTypeIds: str
   return pushInventoryForRange(organizationId, roomTypeIds, from, addDays(from, SYNC_HORIZON_DAYS));
 }
 
-/** Booking.com no-show report for an OTA reservation. Never throws. */
+/**
+ * Reports a no-show to Aiosell for OTA reservations from the channels its
+ * no-show API supports (Booking.com, MakeMyTrip/Goibibo). Never throws.
+ */
 export async function pushNoShowIfApplicable(
   organizationId: string,
   reservation: { source: string; channelName: string | null; externalBookingId: string | null },
 ): Promise<void> {
   await safely('no-show push', async () => {
     if (reservation.source !== 'OTA' || !reservation.externalBookingId) return;
-    if (!isBookingDotCom(reservation.channelName)) return;
+    const channel = noShowChannel(reservation.channelName);
+    if (!channel) return;
     const ctx = await getAiosellContext(organizationId);
     if (!ctx) return;
     // Multi-room siblings share the OTA booking id before the "#n" suffix.
     const bookingId = reservation.externalBookingId.split('#')[0];
-    const result = await ctx.client.pushNoShow(bookingId);
+    const result = await ctx.client.pushNoShow(bookingId, channel);
     await afterPush(organizationId, ctx, 'No-show', result);
   });
 }
