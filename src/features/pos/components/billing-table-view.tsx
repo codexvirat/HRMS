@@ -46,13 +46,11 @@ export function BillingTableView({
   const byTable = new Map(
     runningOrders
       .filter((o) => o.orderType === 'DINE_IN' && o.tableLabel)
-      .map((o) => [o.tableLabel.toLowerCase(), o]),
+      .map((o) => [o.tableLabel, o]),
   );
   const tokens = runningOrders.filter((o) => !(o.orderType === 'DINE_IN' && o.tableLabel));
-  const running = tables.filter((t) => byTable.has(t.name.toLowerCase())).length;
-  const printedCount = tables.filter(
-    (t) => byTable.get(t.name.toLowerCase())?.billPrintedAt,
-  ).length;
+  const running = tables.filter((t) => byTable.has(t.name)).length;
+  const printedCount = tables.filter((t) => byTable.get(t.name)?.billPrintedAt).length;
 
   return (
     <div className="grid gap-6">
@@ -95,7 +93,7 @@ export function BillingTableView({
           className="grid grid-cols-[repeat(auto-fill,minmax(130px,1fr))] gap-3"
         >
           {tables.map((table) => {
-            const order = byTable.get(table.name.toLowerCase());
+            const order = byTable.get(table.name);
             const total = order ? cartTotals(order.cart, null).total : 0;
             const items = order ? order.cart.reduce((s, l) => s + l.quantity, 0) : 0;
             return (

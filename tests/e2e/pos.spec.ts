@@ -39,7 +39,7 @@ test('Restaurant POS: menu -> table -> order -> kitchen -> checkout -> table fre
   await page.getByLabel('Name').fill('T1');
   await page.getByLabel('Capacity').fill('4');
   await page.getByRole('button', { name: 'Add table' }).click();
-  await expect(page.getByText('T1')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('T1', { exact: true })).toBeVisible({ timeout: 10_000 });
 
   // Dine-in order
   await page.goto('/pos/orders/new');
@@ -86,7 +86,8 @@ test('Restaurant POS: menu -> table -> order -> kitchen -> checkout -> table fre
     .poll(
       async () => {
         await page.goto('/pos/tables');
-        return page.getByText('AVAILABLE').isVisible();
+        await page.waitForLoadState('networkidle');
+        return (await page.getByRole('link', { name: 'Finish order on T1' }).count()) === 0;
       },
       { timeout: 15_000 },
     )

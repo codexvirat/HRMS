@@ -11,7 +11,7 @@ const links = [
   { href: '/pos/bills', label: 'Bills', icon: List },
   { href: '/pos/kitchen', label: 'Kitchen', icon: ChefHat },
   { href: '/pos/menu', label: 'Menu', icon: UtensilsCrossed },
-  { href: '/pos/tables', label: 'Tables', icon: LayoutGrid },
+  { href: '/pos/tables', label: 'Table setup', icon: LayoutGrid },
   { href: '/pos/day-end', label: 'Day-end', icon: Moon },
 ];
 
