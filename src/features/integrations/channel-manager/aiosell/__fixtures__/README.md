@@ -1,10 +1,12 @@
 # Aiosell payload fixtures
 
-`book.sample.json`, `modify.sample.json` and `cancel.sample.json` follow the
-field names of the Reservation Book / Modify / Cancel webhooks documented at
-https://apidocs.aiosell.com (codes adapted to the tests' room mapping). They
-are not captured deliveries.
+- `book.sandbox.json` — a **real** reservation returned by the Aiosell sandbox
+  (`/data` fetch, type `reservation`), with guest names replaced. Note the real
+  shape carries extra fields the docs don't show (`prices[].tax`,
+  `amount.otaToPayHotel`, `netOfCommission*`, `companyDetails`, …) and many
+  nulls — the schema keeps them via passthrough.
+- `book.sample.json`, `modify.sample.json`, `cancel.sample.json` follow the
+  documented webhook fields (https://apidocs.aiosell.com), adapted to the
+  tests' room mapping.
 
-When the sandbox sends a real webhook, save it here as `book.sandbox.json`
-(scrub guest PII and remove any `creditCard` block first) and run the tests
-against it.
+Never commit a payload with a `creditCard` block or real guest PII.

@@ -366,10 +366,13 @@ Nothing goes in `.env` for this — everything is set up per hotel inside the ap
 
 **One-time setup (owner/admin):**
 
-1. **Get Aiosell partner access.** Aiosell gives you an **API username and password**, the
-   **partner slug** for this PMS, and the hotel's **hotel code**. For testing, Aiosell's
-   public sandbox uses username/password `sandboxpms` / `sandboxpms`, partner slug
-   `sample-pms` and hotel code `sandbox-pms` (see https://apidocs.aiosell.com).
+1. **Get Aiosell partner access.** Aiosell first shares **sandbox API credentials**
+   (username/password) for testing; the sandbox uses partner slug `sample-pms` and hotel
+   code `SANDBOX-PMS` with room codes `executive`/`suite` and rate plans like
+   `executive-d-ep`. You can watch your pushes arrive by logging in to the sandbox UI at
+   live.aiosell.com (Aiosell gives you that login too). After testing, Aiosell adds this
+   PMS as a partner and shares the **live** API credentials, your partner slug and the
+   hotel's hotel code — enter those in step 3 (same screen, payloads don't change).
 2. **In each OTA's extranet** (MakeMyTrip/Goibibo InGo-MMT, Booking.com, Agoda YCS…),
    select **Aiosell** as your channel manager and finish the connection Aiosell walks you
    through. Until this is done, that OTA won't send bookings.

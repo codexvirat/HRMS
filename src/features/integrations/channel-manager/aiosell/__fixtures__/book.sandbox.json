@@ -1,0 +1,59 @@
+{
+  "pah": true,
+  "guest": {
+    "email": null,
+    "phone": null,
+    "address": {
+      "city": null,
+      "line1": null,
+      "state": null,
+      "country": null,
+      "zipCode": null
+    },
+    "lastName": "Guest",
+    "firstName": "Test"
+  },
+  "rooms": [
+    {
+      "prices": [
+        {
+          "tax": 0,
+          "date": "2026-12-21",
+          "sellRate": 480000
+        }
+      ],
+      "roomCode": "executive",
+      "guestName": "Test Guest",
+      "occupancy": {
+        "adults": 2,
+        "children": 0
+      },
+      "rateplanCode": "executive-d-ep"
+    }
+  ],
+  "action": "book",
+  "amount": {
+    "tax": 0,
+    "tcs": null,
+    "tds": null,
+    "currency": null,
+    "commission": 0,
+    "otaToPayHotel": null,
+    "amountAfterTax": 480000,
+    "amountBeforeTax": null,
+    "toBePaidByCustomer": null,
+    "netOfCommissionAfterTax": null,
+    "netOfCommissionBeforeTax": null
+  },
+  "channel": "Direct",
+  "checkin": "2026-12-21",
+  "segment": "Walk-in",
+  "bookedOn": "2026-12-21 16:08:54",
+  "checkout": "2026-12-22",
+  "bookingId": "Sanb0278c083927",
+  "hotelCode": "sandbox-pms",
+  "cmBookingId": null,
+  "companyDetails": null,
+  "conversationId": null,
+  "specialRequests": null
+}

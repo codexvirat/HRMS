@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import bookSample from './__fixtures__/book.sample.json';
+import bookSandbox from './__fixtures__/book.sandbox.json';
 import {
   buildInventoryPush,
   buildRatesPush,
@@ -248,6 +249,32 @@ describe('mapBookingPayload', () => {
       email: null,
       phone: null,
     });
+  });
+});
+
+describe('real Aiosell sandbox payload', () => {
+  it('parses and maps, tolerating nulls and undocumented fields', () => {
+    const result = mapBookingPayload(parse(bookSandbox), new Map([['EXECUTIVE', 'rt-exec']]));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.booking).toMatchObject({
+      channelName: 'Direct',
+      cmBookingId: null,
+      payAtHotel: true,
+      notes: null,
+      otaAmountBeforeTax: null,
+      otaAmountAfterTax: 480000,
+      guest: { name: 'Test Guest', email: null, phone: null },
+    });
+    expect(result.booking.rooms).toEqual([
+      expect.objectContaining({
+        externalBookingId: 'Sanb0278c083927',
+        roomTypeId: 'rt-exec',
+        ratePlanCode: 'executive-d-ep',
+        adults: 2,
+        rateSnapshot: 480000,
+      }),
+    ]);
   });
 });
 

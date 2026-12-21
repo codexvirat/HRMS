@@ -28,7 +28,8 @@ export const aiosellCredentialsSchema = z.object({
     .default(AIOSELL_DEFAULT_BASE_URL),
   // HTTP Basic credentials Aiosell issues to the PMS partner; every PMS →
   // Aiosell call sends `Authorization: Basic base64(username:password)`
-  // (apidocs.aiosell.com). Sandbox: sandboxpms / sandboxpms.
+  // (apidocs.aiosell.com). Aiosell shares separate sandbox API credentials;
+  // `sandboxpms` is only the sandbox web-UI login.
   username: z.string().trim().min(1, 'Username is required').max(200),
   password: z.string().min(1, 'Password is required').max(500),
   // Random secret WE generate (32+ bytes, base64url) and embed in the
