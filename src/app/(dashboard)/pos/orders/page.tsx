@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { formatMoney } from '@/lib/money';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -44,7 +45,7 @@ export default async function OrdersPage() {
                     <span className="text-muted-foreground">
                       {order.items.length} item{order.items.length === 1 ? '' : 's'}
                     </span>
-                    <span className="font-medium">${totals.subtotal.toFixed(2)}</span>
+                    <span className="font-medium">{formatMoney(totals.subtotal)}</span>
                   </CardContent>
                 </Card>
               </Link>

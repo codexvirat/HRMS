@@ -1,6 +1,18 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BookOpen,
+  LayoutGrid,
+  Minus,
+  Moon,
+  Plus,
+  Printer,
+  ReceiptText,
+  RefreshCw,
+  Scissors,
+  Search,
+} from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Badge } from '@/components/ui/badge';
@@ -67,6 +79,7 @@ import { zonedToday } from '../data/zoned-day';
 import { bridgeHealth, bridgePrint } from '../offline/print-bridge-client';
 import { BillReceipt, KotSlip, PrintArea, ShiftReceipt } from './bill-receipt';
 import { BillingPrintSettingsDialog } from './billing-print-settings-dialog';
+import { BillingTableView } from './billing-table-view';
 import { BillingCancelDialog } from './billing-cancel-dialog';
 import { BillingDayEndDialog } from './billing-day-end-dialog';
 import { BillingSplitDialog, type SplitResult } from './billing-split-dialog';
@@ -76,6 +89,28 @@ type PaymentMethod = BillDraft['paymentMethod'];
 type OrderType = BillDraft['type'];
 
 const SYNC_INTERVAL_MS = 60_000;
+
+// Each category gets a colour, shown as a dot in the sidebar and a stripe on its item tiles.
+const CATEGORY_BORDERS = [
+  'border-l-rose-500',
+  'border-l-amber-500',
+  'border-l-emerald-500',
+  'border-l-sky-500',
+  'border-l-violet-500',
+  'border-l-orange-500',
+  'border-l-teal-500',
+  'border-l-fuchsia-500',
+];
+const CATEGORY_DOTS = [
+  'bg-rose-500',
+  'bg-amber-500',
+  'bg-emerald-500',
+  'bg-sky-500',
+  'bg-violet-500',
+  'bg-orange-500',
+  'bg-teal-500',
+  'bg-fuchsia-500',
+];
 
 type KotJob = { kot: Kot; header: KotHeader };
 
@@ -183,6 +218,8 @@ export function BillingScreen() {
   const [runningOrders, setRunningOrders] = useState<RunningOrder[]>([]);
   const [activeOrder, setActiveOrder] = useState<RunningOrder | null>(null);
   const [sent, setSent] = useState<SentMap>({});
+  const [view, setView] = useState<'tables' | 'order'>('order');
+  const openedTablesOnce = useRef(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const money = useMemo(() => {
@@ -190,6 +227,16 @@ export function BillingScreen() {
       style: 'currency',
       currency: snapshot?.organization.currency ?? 'INR',
       minimumFractionDigits: 2,
+    });
+    return (value: number) => fmt.format(value);
+  }, [snapshot?.organization.currency]);
+  /** Menu-tile price: no paise for whole amounts (₹260, ₹49.50). */
+  const tilePrice = useMemo(() => {
+    const fmt = new Intl.NumberFormat('en-IN', {
+      style: 'currency',
+      currency: snapshot?.organization.currency ?? 'INR',
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
     });
     return (value: number) => fmt.format(value);
   }, [snapshot?.organization.currency]);
@@ -204,6 +251,10 @@ export function BillingScreen() {
 
   useEffect(() => {
     void getLastCloseAt(snapshot?.device?.lastCloseAt).then(setLastCloseAt);
+    if (!openedTablesOnce.current && (snapshot?.tables?.length ?? 0) > 0) {
+      openedTablesOnce.current = true;
+      setView('tables');
+    }
   }, [snapshot]);
 
   const sync = useCallback(
@@ -411,16 +462,14 @@ export function BillingScreen() {
       toast.success(`${label} on hold.`);
       resetBill();
       await reloadRunning();
+      afterOrderDone();
     } finally {
       setBusy(false);
     }
   }
 
-  function resumeOrder(order: RunningOrder) {
-    if (cart.length > 0 && activeOrder?.id !== order.id) {
-      toast.error('Hold (KOT) or clear the current bill first.');
-      return;
-    }
+  /** Loads a held order onto the screen (no "current bill" check — callers ensure it's safe). */
+  function loadOrder(order: RunningOrder) {
     setActiveOrder(order);
     setCart(order.cart);
     setSent(order.sent);
@@ -428,6 +477,64 @@ export function BillingScreen() {
     setTableLabel(order.tableLabel);
     setCustomerName(order.customerName);
     setCustomerPhone(order.customerPhone);
+    setDiscountValue('');
+    setTendered('');
+    setSplitPay(false);
+    setPayRows([]);
+    setPayment('CASH');
+    setQuery('');
+  }
+
+  const hasTableView = (snapshot?.tables?.length ?? 0) > 0;
+
+  /** Unsaved changes on screen: items not yet held/sent, or a new bill in progress. */
+  function hasUnsavedWork() {
+    if (cart.length === 0) return false;
+    if (!activeOrder) return true;
+    return buildKots(cart, sent, () => null).length > 0;
+  }
+
+  function backToTables() {
+    if (view === 'tables') return;
+    if (
+      hasUnsavedWork() &&
+      !window.confirm('Leave this order? Items not sent with KOT / Hold will be lost.')
+    ) {
+      return;
+    }
+    resetBill();
+    setView('tables');
+  }
+
+  function openTable(tableName: string) {
+    resetBill();
+    setOrderType('DINE_IN');
+    setTableLabel(tableName);
+    setView('order');
+  }
+
+  function openRunningOrder(order: RunningOrder) {
+    loadOrder(order);
+    setView('order');
+  }
+
+  function newOrder(type: 'TAKEAWAY' | 'DELIVERY') {
+    resetBill();
+    setOrderType(type);
+    setView('order');
+  }
+
+  /** After a hold or a bill: restaurants with tables go back to the floor view. */
+  function afterOrderDone() {
+    if (hasTableView) setView('tables');
+  }
+
+  function resumeOrder(order: RunningOrder) {
+    if (cart.length > 0 && activeOrder?.id !== order.id) {
+      toast.error('Hold (KOT) or clear the current bill first.');
+      return;
+    }
+    loadOrder(order);
     searchRef.current?.focus();
   }
 
@@ -441,6 +548,7 @@ export function BillingScreen() {
     await deleteRunningOrder(activeOrder.id);
     resetBill();
     await reloadRunning();
+    afterOrderDone();
   }
 
   async function saveSplit(result: SplitResult) {
@@ -477,6 +585,7 @@ export function BillingScreen() {
       setShowSplit(false);
       resetBill();
       await Promise.all([reloadBills(), reloadRunning()]);
+      afterOrderDone();
       await dispatchPrints(jobs, issued);
       if (online) void sync();
     } catch (error) {
@@ -593,6 +702,7 @@ export function BillingScreen() {
       if (activeOrder) await deleteRunningOrder(activeOrder.id);
       resetBill();
       await Promise.all([reloadBills(), reloadRunning()]);
+      afterOrderDone();
       await dispatchPrints(jobs, print ? [bill] : []);
       if (online) void sync();
     } catch (error) {
@@ -687,474 +797,635 @@ export function BillingScreen() {
   const canCancel = snapshot.permissions?.canCancelBills ?? false;
   const rejected = bills.filter((b) => b.status === 'REJECTED').length;
   const change = payment === 'CASH' && Number(tendered) > 0 ? Number(tendered) - totals.total : 0;
+  const hasTables = (snapshot.tables?.length ?? 0) > 0;
+  const itemCount = cart.reduce((s, l) => s + l.quantity, 0);
+  const categoryIndex = new Map(snapshot.categories.map((c, i) => [c.id, i]));
+  const orderTitle =
+    activeOrder?.label ??
+    (orderType === 'DINE_IN'
+      ? tableLabel
+        ? `Table ${tableLabel}`
+        : 'Dine-in'
+      : orderType === 'TAKEAWAY'
+        ? 'Takeaway'
+        : 'Delivery');
+
+  const statusBar = (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      {hasTables && (
+        <div className="bg-muted flex rounded-lg p-0.5">
+          <button
+            type="button"
+            onClick={backToTables}
+            className={cn(
+              'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium',
+              view === 'tables' ? 'bg-background shadow-sm' : 'text-muted-foreground',
+            )}
+          >
+            <LayoutGrid className="size-4" /> Tables
+          </button>
+          <button
+            type="button"
+            onClick={() => setView('order')}
+            className={cn(
+              'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium',
+              view === 'order' ? 'bg-background shadow-sm' : 'text-muted-foreground',
+            )}
+          >
+            <ReceiptText className="size-4" /> {view === 'order' ? orderTitle : 'Order'}
+          </button>
+        </div>
+      )}
+      <span
+        className={cn(
+          'flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold',
+          online
+            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+            : 'bg-red-500/15 text-red-600 dark:text-red-400',
+        )}
+      >
+        <span className={cn('size-2 rounded-full', online ? 'bg-emerald-500' : 'bg-red-500')} />
+        {online ? 'Online' : 'Offline'}
+      </span>
+      <span className="text-muted-foreground text-xs">
+        Counter <strong className="text-foreground">{device.code}</strong> · {device.name}
+      </span>
+      {pending > 0 && <Badge variant="outline">{pending} pending sync</Badge>}
+      {rejected > 0 && <Badge variant="destructive">{rejected} rejected</Badge>}
+      <div className="ml-auto flex flex-wrap gap-1.5">
+        <Button variant="ghost" size="sm" onClick={() => void sync(false)} disabled={!online}>
+          <RefreshCw className="size-3.5" /> Sync now
+        </Button>
+        <Button variant="ghost" size="sm" onClick={handleRefreshMenu} disabled={busy || !online}>
+          <BookOpen className="size-3.5" /> Refresh menu
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => setShowPrintSettings(true)}>
+          <Printer className="size-3.5" /> Printing
+        </Button>
+        <Button variant="outline" size="sm" onClick={() => void openDayEnd()}>
+          <Moon className="size-3.5" /> Day-end close
+        </Button>
+      </div>
+    </div>
+  );
+
+  const recentBills = (
+    <section className="grid gap-2">
+      <h3 className="text-sm font-semibold">Recent bills on this counter</h3>
+      {bills.length === 0 ? (
+        <p className="text-muted-foreground text-sm">No bills yet.</p>
+      ) : (
+        <ul className="grid gap-1 text-sm" aria-label="Recent bills">
+          {bills.map((bill) => (
+            <li
+              key={bill.clientId}
+              className={cn(
+                'bg-card flex flex-wrap items-center gap-2 rounded-lg border px-3 py-1.5',
+                bill.status === 'REJECTED' && 'border-destructive/50',
+              )}
+            >
+              <span className="font-mono text-xs">{bill.billNumber}</span>
+              <span className="text-muted-foreground text-xs">
+                {new Date(bill.billedAt).toLocaleTimeString()}
+              </span>
+              <span className="font-medium">{money(bill.payload.totals.total)}</span>
+              <span className="text-muted-foreground text-xs">
+                {bill.payload.payments.map((p) => p.method).join(' + ')}
+              </span>
+              <Badge
+                variant={
+                  bill.status === 'SYNCED'
+                    ? 'secondary'
+                    : bill.status === 'REJECTED'
+                      ? 'destructive'
+                      : 'outline'
+                }
+              >
+                {bill.status === 'SYNCED'
+                  ? 'Synced'
+                  : bill.status === 'REJECTED'
+                    ? 'Rejected'
+                    : 'Pending'}
+              </Badge>
+              {bill.cancel && (
+                <Badge variant="destructive">
+                  Cancelled
+                  {bill.cancel.status === 'PENDING'
+                    ? ' · pending sync'
+                    : bill.cancel.status === 'REJECTED'
+                      ? ' · cancel rejected'
+                      : ''}
+                </Badge>
+              )}
+              {bill.error && <span className="text-destructive text-xs">{bill.error}</span>}
+              {bill.cancel?.error && (
+                <span className="text-destructive text-xs">{bill.cancel.error}</span>
+              )}
+              <div className="ml-auto flex gap-1">
+                {canCancel &&
+                  !bill.cancel &&
+                  bill.status !== 'REJECTED' &&
+                  (!lastCloseAt || bill.billedAt > lastCloseAt) && (
+                    <Button variant="ghost" size="sm" onClick={() => setCancelTarget(bill)}>
+                      Cancel
+                    </Button>
+                  )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setPrinting({ type: 'bills', bills: [bill] })}
+                >
+                  Reprint
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
 
   return (
     <div className="grid gap-4">
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <Badge variant={online ? 'secondary' : 'destructive'}>
-          {online ? 'Online' : 'Offline'}
-        </Badge>
-        <span className="text-muted-foreground">
-          Counter <strong className="text-foreground">{device.code}</strong> · {device.name} · menu
-          from {new Date(snapshot.generatedAt).toLocaleString()}
-        </span>
-        {pending > 0 && <Badge variant="outline">{pending} pending sync</Badge>}
-        {rejected > 0 && <Badge variant="destructive">{rejected} rejected</Badge>}
-        <div className="ml-auto flex gap-2">
-          <Button variant="outline" size="sm" onClick={() => void sync(false)} disabled={!online}>
-            Sync now
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleRefreshMenu}
-            disabled={busy || !online}
+      {statusBar}
+
+      {view === 'tables' && hasTables ? (
+        <BillingTableView
+          tables={snapshot.tables}
+          runningOrders={runningOrders}
+          money={money}
+          onOpenTable={openTable}
+          onOpenOrder={openRunningOrder}
+          onNew={newOrder}
+        />
+      ) : (
+        <div className="grid gap-3 lg:h-[calc(100vh-12.5rem)] lg:min-h-[560px] lg:grid-cols-[170px_minmax(0,1fr)_400px]">
+          {/* Categories */}
+          <nav
+            aria-label="Categories"
+            className="bg-muted/40 flex gap-1 overflow-x-auto rounded-xl border p-1.5 lg:flex-col lg:overflow-y-auto"
           >
-            Refresh menu
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => setShowPrintSettings(true)}>
-            Printing
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => void openDayEnd()}>
-            Day-end close
-          </Button>
-        </div>
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-[1fr_400px]">
-        {/* Menu */}
-        <div className="grid content-start gap-3">
-          {runningOrders.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1" aria-label="Running orders">
-              <span className="text-muted-foreground mr-1 text-xs">Running:</span>
-              {runningOrders.map((o) => (
-                <Button
-                  key={o.id}
-                  size="sm"
-                  variant={activeOrder?.id === o.id ? 'default' : 'outline'}
-                  onClick={() => resumeOrder(o)}
-                >
-                  {o.label} · {money(cartTotals(o.cart, null).total)}
-                </Button>
-              ))}
-            </div>
-          )}
-          <Input
-            ref={searchRef}
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && visibleItems[0] && query) {
-                e.preventDefault();
-                addItem(visibleItems[0]);
-              } else if (e.key === 'Escape') {
-                setQuery('');
-              }
-            }}
-            placeholder="Type short code or name, Enter to add  ( / to focus · F9 save & print )"
-            aria-label="Search menu"
-          />
-          <div className="flex flex-wrap gap-1">
-            <Button
-              size="sm"
-              variant={categoryId === null ? 'default' : 'outline'}
+            <button
+              type="button"
               onClick={() => setCategoryId(null)}
+              className={cn(
+                'shrink-0 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition',
+                categoryId === null
+                  ? 'bg-primary text-primary-foreground shadow-sm'
+                  : 'hover:bg-muted',
+              )}
             >
-              All
-            </Button>
-            {snapshot.categories.map((c) => (
-              <Button
+              All items
+            </button>
+            {snapshot.categories.map((c, i) => (
+              <button
                 key={c.id}
-                size="sm"
-                variant={categoryId === c.id ? 'default' : 'outline'}
+                type="button"
                 onClick={() => setCategoryId(c.id)}
+                className={cn(
+                  'flex shrink-0 items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition',
+                  categoryId === c.id
+                    ? 'bg-primary text-primary-foreground shadow-sm'
+                    : 'hover:bg-muted',
+                )}
               >
+                <span
+                  className={cn(
+                    'size-2 shrink-0 rounded-full',
+                    CATEGORY_DOTS[i % CATEGORY_DOTS.length],
+                  )}
+                />
                 {c.name}
-              </Button>
+              </button>
             ))}
-          </div>
-          {visibleItems.length === 0 ? (
-            <p className="text-muted-foreground py-8 text-center text-sm">No matching items.</p>
-          ) : (
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
-              {visibleItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => addItem(item)}
-                  className="hover:bg-muted rounded-lg border p-3 text-left text-sm transition-colors"
-                >
-                  <span className="block font-medium">{item.name}</span>
-                  <span className="text-muted-foreground flex justify-between text-xs">
-                    <span>{item.shortCode ?? ''}</span>
-                    <span>
-                      {item.variants.length > 0
-                        ? `from ${money(Math.min(...item.variants.map((v) => v.price)))}`
-                        : money(item.price)}
-                    </span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+          </nav>
 
-        {/* Bill */}
-        <div className="grid content-start gap-3 rounded-lg border p-3">
-          <div className="flex gap-1">
-            {(['TAKEAWAY', 'DINE_IN', 'DELIVERY'] as const).map((t) => (
-              <Button
-                key={t}
-                size="sm"
-                variant={orderType === t ? 'default' : 'outline'}
-                onClick={() => setOrderType(t)}
-              >
-                {t === 'DINE_IN' ? 'Dine-in' : t === 'TAKEAWAY' ? 'Takeaway' : 'Delivery'}
-              </Button>
-            ))}
-          </div>
-          {orderType === 'DINE_IN' && (
-            <Input
-              value={tableLabel}
-              onChange={(e) => setTableLabel(e.target.value)}
-              placeholder="Table (e.g. T4)"
-              aria-label="Table"
-            />
-          )}
-
-          {cart.length === 0 ? (
-            <p className="text-muted-foreground py-6 text-center text-sm">No items yet.</p>
-          ) : (
-            <ul className="grid gap-2" aria-label="Bill items">
-              {cart.map((line) => (
-                <li key={line.key} className="flex items-start justify-between gap-2 text-sm">
-                  <div className="min-w-0">
-                    <p className="font-medium">
-                      {line.name}
-                      {line.variantName ? ` (${line.variantName})` : ''}
-                    </p>
-                    {line.addons.length > 0 && (
-                      <p className="text-muted-foreground text-xs">
-                        + {line.addons.map((a) => a.name).join(', ')}
-                      </p>
-                    )}
-                    <p className="text-muted-foreground text-xs">{money(line.unitPrice)} each</p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      aria-label={`Decrease ${line.name}`}
-                      onClick={() => setCart((c) => setQuantity(c, line.key, line.quantity - 1))}
-                    >
-                      −
-                    </Button>
-                    <span className="w-6 text-center">{line.quantity}</span>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      aria-label={`Increase ${line.name}`}
-                      onClick={() => setCart((c) => setQuantity(c, line.key, line.quantity + 1))}
-                    >
-                      +
-                    </Button>
-                    <span className="w-20 text-right">{money(line.unitPrice * line.quantity)}</span>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          <div className="grid grid-cols-2 gap-2">
-            <Input
-              value={customerPhone}
-              onChange={(e) => setCustomerPhone(e.target.value)}
-              placeholder="Customer phone"
-              inputMode="tel"
-              aria-label="Customer phone"
-            />
-            <Input
-              value={customerName}
-              onChange={(e) => setCustomerName(e.target.value)}
-              placeholder="Customer name"
-              aria-label="Customer name"
-            />
-          </div>
-          <div className="flex gap-2">
-            <Input
-              value={discountValue}
-              onChange={(e) => setDiscountValue(e.target.value)}
-              placeholder="Discount"
-              inputMode="decimal"
-              aria-label="Discount"
-            />
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setDiscountType((t) => (t === 'AMOUNT' ? 'PERCENT' : 'AMOUNT'))}
-              aria-label="Toggle discount type"
-            >
-              {discountType === 'AMOUNT' ? '₹' : '%'}
-            </Button>
-          </div>
-
-          <dl className="grid gap-1 text-sm">
-            <div className="flex justify-between">
-              <dt>Subtotal</dt>
-              <dd>{money(totals.subtotal)}</dd>
-            </div>
-            {totals.discountAmount > 0 && (
-              <div className="flex justify-between">
-                <dt>Discount</dt>
-                <dd>−{money(totals.discountAmount)}</dd>
-              </div>
-            )}
-            <div className="text-muted-foreground flex justify-between text-xs">
-              <dt>CGST + SGST</dt>
-              <dd>
-                {money(totals.cgst)} + {money(totals.sgst)}
-              </dd>
-            </div>
-            {totals.roundOff !== 0 && (
-              <div className="text-muted-foreground flex justify-between text-xs">
-                <dt>Round off</dt>
-                <dd>{totals.roundOff.toFixed(2)}</dd>
-              </div>
-            )}
-            <div className="flex justify-between text-lg font-semibold">
-              <dt>Total</dt>
-              <dd data-testid="bill-total">{money(totals.total)}</dd>
-            </div>
-          </dl>
-
-          <div className="flex gap-1">
-            {(['CASH', 'UPI', 'CARD'] as const).map((m) => (
-              <Button
-                key={m}
-                size="sm"
-                variant={!splitPay && payment === m ? 'default' : 'outline'}
-                onClick={() => {
-                  setSplitPay(false);
-                  setPayment(m);
-                }}
-              >
-                {m === 'CASH' ? 'Cash' : m}
-              </Button>
-            ))}
-            <Button
-              size="sm"
-              variant={splitPay ? 'default' : 'outline'}
-              onClick={() => {
-                setSplitPay(true);
-                setPayRows((rows) =>
-                  rows.length > 0 ? rows : [{ method: 'CASH', amount: String(totals.total) }],
-                );
-              }}
-            >
-              Split payment
-            </Button>
-          </div>
-          {splitPay && (
-            <div className="grid gap-1 text-sm">
-              {payRows.map((row, i) => (
-                <div key={i} className="flex gap-2">
-                  <select
-                    aria-label={`Payment ${i + 1} method`}
-                    value={row.method}
-                    onChange={(e) =>
-                      setPayRows((rs) =>
-                        rs.map((r, j) =>
-                          j === i ? { ...r, method: e.target.value as PaymentRow['method'] } : r,
-                        ),
-                      )
-                    }
-                    className="border-input rounded-md border bg-transparent px-2"
-                  >
-                    <option value="CASH">Cash</option>
-                    <option value="UPI">UPI</option>
-                    <option value="CARD">Card</option>
-                  </select>
-                  <Input
-                    value={row.amount}
-                    onChange={(e) =>
-                      setPayRows((rs) =>
-                        rs.map((r, j) => (j === i ? { ...r, amount: e.target.value } : r)),
-                      )
-                    }
-                    inputMode="decimal"
-                    aria-label={`Payment ${i + 1} amount`}
-                  />
+          {/* Items */}
+          <div className="flex min-h-0 flex-col gap-3">
+            {runningOrders.length > 0 && !hasTables && (
+              <div className="flex flex-wrap items-center gap-1" aria-label="Running orders">
+                <span className="text-muted-foreground mr-1 text-xs">Running:</span>
+                {runningOrders.map((o) => (
                   <Button
+                    key={o.id}
                     size="sm"
-                    variant="ghost"
-                    onClick={() => setPayRows((rs) => rs.filter((_, j) => j !== i))}
+                    variant={activeOrder?.id === o.id ? 'default' : 'outline'}
+                    onClick={() => resumeOrder(o)}
                   >
-                    ×
+                    {o.label} · {money(cartTotals(o.cart, null).total)}
                   </Button>
-                </div>
-              ))}
-              <Button
-                size="sm"
-                variant="outline"
-                className="justify-self-start"
-                onClick={() =>
-                  setPayRows((rs) => [
-                    ...rs,
-                    {
-                      method: 'UPI',
-                      amount: String(
-                        remainingToPay(
-                          rs.map((r) => ({ method: r.method, amount: Number(r.amount) || 0 })),
-                          totals.total,
-                        ),
-                      ),
-                    },
-                  ])
-                }
-              >
-                Add payment
-              </Button>
-              <p className="text-muted-foreground text-xs">
-                {validatePayments(
-                  payRows.map((r) => ({ method: r.method, amount: Number(r.amount) || 0 })),
-                  totals.total,
-                ) ?? 'Payments match the total.'}
-              </p>
-            </div>
-          )}
-          {!splitPay && payment === 'CASH' && (
-            <div className="flex items-center gap-2 text-sm">
+                ))}
+              </div>
+            )}
+            <div className="relative">
+              <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2" />
               <Input
-                value={tendered}
-                onChange={(e) => setTendered(e.target.value)}
-                placeholder="Cash received"
-                inputMode="decimal"
-                aria-label="Cash received"
+                ref={searchRef}
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && visibleItems[0] && query) {
+                    e.preventDefault();
+                    addItem(visibleItems[0]);
+                  } else if (e.key === 'Escape') {
+                    setQuery('');
+                  }
+                }}
+                placeholder="Short code or item name — Enter to add"
+                aria-label="Search menu"
+                className="h-11 pl-9 text-base"
               />
-              {change > 0 && (
-                <span className="shrink-0">
-                  Return <strong>{money(change)}</strong>
-                </span>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {visibleItems.length === 0 ? (
+                <p className="text-muted-foreground py-8 text-center text-sm">No matching items.</p>
+              ) : (
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
+                  {visibleItems.map((item) => {
+                    const inCart = cart
+                      .filter((l) => l.menuItemId === item.id)
+                      .reduce((s, l) => s + l.quantity, 0);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => addItem(item)}
+                        className={cn(
+                          'bg-card relative flex min-h-[78px] flex-col justify-between rounded-lg border border-l-4 p-3 text-left shadow-xs transition hover:-translate-y-px hover:shadow-md active:translate-y-0',
+                          CATEGORY_BORDERS[
+                            (categoryIndex.get(item.categoryId) ?? 0) % CATEGORY_BORDERS.length
+                          ],
+                        )}
+                      >
+                        <span className="pr-6 text-sm leading-tight font-semibold">
+                          {item.name}
+                        </span>
+                        <span className="flex items-end justify-between gap-2 text-xs">
+                          <span className="text-muted-foreground font-mono">
+                            {item.shortCode ?? ''}
+                          </span>
+                          <span className="font-semibold whitespace-nowrap">
+                            {item.variants.length > 0
+                              ? `from ${tilePrice(Math.min(...item.variants.map((v) => v.price)))}`
+                              : tilePrice(item.price)}
+                          </span>
+                        </span>
+                        {inCart > 0 && (
+                          <span className="bg-primary text-primary-foreground absolute top-2 right-2 grid size-5 place-items-center rounded-full text-[11px] font-bold">
+                            {inCart}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </div>
-          )}
-
-          {activeOrder && (
-            <div className="flex items-center justify-between text-sm">
-              <Badge variant="secondary">Running · {activeOrder.label}</Badge>
-              <Button variant="ghost" size="sm" onClick={() => void discardOrder()}>
-                Discard order
-              </Button>
-            </div>
-          )}
-          <Button
-            variant="secondary"
-            onClick={() => void sendKotAndHold()}
-            disabled={busy || cart.length === 0}
-          >
-            KOT / Hold (F8)
-          </Button>
-          <div className="grid grid-cols-2 gap-2">
-            <Button
-              variant="outline"
-              onClick={() => void saveBill(false)}
-              disabled={busy || cart.length === 0}
-            >
-              Save
-            </Button>
-            <Button onClick={() => void saveBill(true)} disabled={busy || cart.length === 0}>
-              Save &amp; Print (F9)
-            </Button>
           </div>
-          {cart.length > 0 && (
-            <div className="flex justify-between">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setShowSplit(true)}
-                disabled={cart.reduce((s, l) => s + l.quantity, 0) < 2}
-              >
-                Split bill
-              </Button>
-              <Button variant="ghost" size="sm" onClick={resetBill}>
-                Clear bill
-              </Button>
-            </div>
-          )}
-        </div>
-      </div>
 
-      <section className="grid gap-2">
-        <h3 className="text-sm font-medium">Recent bills on this counter</h3>
-        {bills.length === 0 ? (
-          <p className="text-muted-foreground text-sm">No bills yet.</p>
-        ) : (
-          <ul className="grid gap-1 text-sm">
-            {bills.map((bill) => (
-              <li
-                key={bill.clientId}
-                className={cn(
-                  'flex flex-wrap items-center gap-2 rounded-md border px-3 py-1.5',
-                  bill.status === 'REJECTED' && 'border-destructive/50',
-                )}
-              >
-                <span className="font-mono">{bill.billNumber}</span>
-                <span className="text-muted-foreground text-xs">
-                  {new Date(bill.billedAt).toLocaleTimeString()}
-                </span>
-                <span>{money(bill.payload.totals.total)}</span>
-                <Badge
-                  variant={
-                    bill.status === 'SYNCED'
-                      ? 'secondary'
-                      : bill.status === 'REJECTED'
-                        ? 'destructive'
-                        : 'outline'
-                  }
-                >
-                  {bill.status === 'SYNCED'
-                    ? 'Synced'
-                    : bill.status === 'REJECTED'
-                      ? 'Rejected'
-                      : 'Pending'}
-                </Badge>
-                {bill.cancel && (
-                  <Badge variant="destructive">
-                    Cancelled
-                    {bill.cancel.status === 'PENDING'
-                      ? ' · pending sync'
-                      : bill.cancel.status === 'REJECTED'
-                        ? ' · cancel rejected'
-                        : ''}
-                  </Badge>
-                )}
-                {bill.error && <span className="text-destructive text-xs">{bill.error}</span>}
-                {bill.cancel?.error && (
-                  <span className="text-destructive text-xs">{bill.cancel.error}</span>
-                )}
-                <div className="ml-auto flex gap-1">
-                  {canCancel &&
-                    !bill.cancel &&
-                    bill.status !== 'REJECTED' &&
-                    (!lastCloseAt || bill.billedAt > lastCloseAt) && (
-                      <Button variant="ghost" size="sm" onClick={() => setCancelTarget(bill)}>
-                        Cancel
-                      </Button>
+          {/* Bill */}
+          <aside className="bg-card flex min-h-0 flex-col rounded-xl border shadow-sm">
+            <div className="grid gap-2 border-b p-3">
+              <div className="bg-muted grid grid-cols-3 rounded-lg p-0.5">
+                {(['DINE_IN', 'TAKEAWAY', 'DELIVERY'] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setOrderType(t)}
+                    className={cn(
+                      'rounded-md py-1.5 text-sm font-medium transition',
+                      orderType === t
+                        ? 'bg-background shadow-sm'
+                        : 'text-muted-foreground hover:text-foreground',
                     )}
+                  >
+                    {t === 'DINE_IN' ? 'Dine-in' : t === 'TAKEAWAY' ? 'Takeaway' : 'Delivery'}
+                  </button>
+                ))}
+              </div>
+              {orderType === 'DINE_IN' && (
+                <Input
+                  value={tableLabel}
+                  onChange={(e) => setTableLabel(e.target.value)}
+                  placeholder="Table (e.g. T4)"
+                  aria-label="Table"
+                />
+              )}
+              {activeOrder && (
+                <div className="flex items-center justify-between text-sm">
+                  <Badge className="bg-amber-500 text-white">Running · {activeOrder.label}</Badge>
+                  <Button variant="ghost" size="sm" onClick={() => void discardOrder()}>
+                    Discard order
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
+              {cart.length === 0 ? (
+                <div className="text-muted-foreground grid h-full min-h-32 place-items-center text-center text-sm">
+                  <div>
+                    <ReceiptText className="mx-auto mb-2 size-8 opacity-40" />
+                    No items yet.
+                  </div>
+                </div>
+              ) : (
+                <ul className="divide-y" aria-label="Bill items">
+                  {cart.map((line) => {
+                    const sentQty = sent[line.key]?.quantity ?? 0;
+                    return (
+                      <li
+                        key={line.key}
+                        className="flex items-center justify-between gap-2 py-2 text-sm"
+                      >
+                        <div className="min-w-0">
+                          <p className="leading-tight font-medium">
+                            {line.name}
+                            {line.variantName ? ` (${line.variantName})` : ''}
+                          </p>
+                          {line.addons.length > 0 && (
+                            <p className="text-muted-foreground text-xs">
+                              + {line.addons.map((a) => a.name).join(', ')}
+                            </p>
+                          )}
+                          <p className="text-muted-foreground text-xs">
+                            {money(line.unitPrice)}
+                            {sentQty > 0 && (
+                              <span className="ml-1.5 text-sky-600 dark:text-sky-400">
+                                · {Math.min(sentQty, line.quantity)} sent to kitchen
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <div className="flex items-center rounded-lg border">
+                            <button
+                              type="button"
+                              aria-label={`Decrease ${line.name}`}
+                              onClick={() =>
+                                setCart((c) => setQuantity(c, line.key, line.quantity - 1))
+                              }
+                              className="hover:bg-muted grid size-7 place-items-center rounded-l-lg"
+                            >
+                              <Minus className="size-3.5" />
+                            </button>
+                            <span className="w-7 text-center text-sm font-semibold">
+                              {line.quantity}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`Increase ${line.name}`}
+                              onClick={() =>
+                                setCart((c) => setQuantity(c, line.key, line.quantity + 1))
+                              }
+                              className="hover:bg-muted grid size-7 place-items-center rounded-r-lg"
+                            >
+                              <Plus className="size-3.5" />
+                            </button>
+                          </div>
+                          <span className="w-[4.5rem] text-right font-medium">
+                            {money(line.unitPrice * line.quantity)}
+                          </span>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+
+            <div className="grid gap-2 border-t p-3">
+              <div className="grid grid-cols-2 gap-2">
+                <Input
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  placeholder="Customer phone"
+                  inputMode="tel"
+                  aria-label="Customer phone"
+                  className="h-8"
+                />
+                <Input
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder="Customer name"
+                  aria-label="Customer name"
+                  className="h-8"
+                />
+              </div>
+              <div className="flex gap-2">
+                <Input
+                  value={discountValue}
+                  onChange={(e) => setDiscountValue(e.target.value)}
+                  placeholder="Discount"
+                  inputMode="decimal"
+                  aria-label="Discount"
+                  className="h-8"
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setDiscountType((t) => (t === 'AMOUNT' ? 'PERCENT' : 'AMOUNT'))}
+                  aria-label="Toggle discount type"
+                >
+                  {discountType === 'AMOUNT' ? '₹' : '%'}
+                </Button>
+              </div>
+
+              <dl className="grid gap-0.5 text-sm">
+                <div className="text-muted-foreground flex justify-between">
+                  <dt>Subtotal ({itemCount} items)</dt>
+                  <dd>{money(totals.subtotal)}</dd>
+                </div>
+                {totals.discountAmount > 0 && (
+                  <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
+                    <dt>Discount</dt>
+                    <dd>−{money(totals.discountAmount)}</dd>
+                  </div>
+                )}
+                <div className="text-muted-foreground flex justify-between text-xs">
+                  <dt>CGST + SGST</dt>
+                  <dd>
+                    {money(totals.cgst)} + {money(totals.sgst)}
+                  </dd>
+                </div>
+                {totals.roundOff !== 0 && (
+                  <div className="text-muted-foreground flex justify-between text-xs">
+                    <dt>Round off</dt>
+                    <dd>{totals.roundOff.toFixed(2)}</dd>
+                  </div>
+                )}
+                <div className="mt-1 flex items-baseline justify-between">
+                  <dt className="text-base font-semibold">Grand total</dt>
+                  <dd className="text-2xl font-bold tracking-tight" data-testid="bill-total">
+                    {money(totals.total)}
+                  </dd>
+                </div>
+              </dl>
+
+              <div className="flex flex-wrap gap-1">
+                {(['CASH', 'UPI', 'CARD'] as const).map((m) => (
+                  <Button
+                    key={m}
+                    size="sm"
+                    variant={!splitPay && payment === m ? 'default' : 'outline'}
+                    onClick={() => {
+                      setSplitPay(false);
+                      setPayment(m);
+                    }}
+                  >
+                    {m === 'CASH' ? 'Cash' : m}
+                  </Button>
+                ))}
+                <Button
+                  size="sm"
+                  variant={splitPay ? 'default' : 'outline'}
+                  onClick={() => {
+                    setSplitPay(true);
+                    setPayRows((rows) =>
+                      rows.length > 0 ? rows : [{ method: 'CASH', amount: String(totals.total) }],
+                    );
+                  }}
+                >
+                  Split payment
+                </Button>
+              </div>
+              {splitPay && (
+                <div className="grid gap-1 text-sm">
+                  {payRows.map((row, i) => (
+                    <div key={i} className="flex gap-2">
+                      <select
+                        aria-label={`Payment ${i + 1} method`}
+                        value={row.method}
+                        onChange={(e) =>
+                          setPayRows((rs) =>
+                            rs.map((r, j) =>
+                              j === i
+                                ? { ...r, method: e.target.value as PaymentRow['method'] }
+                                : r,
+                            ),
+                          )
+                        }
+                        className="border-input rounded-md border bg-transparent px-2"
+                      >
+                        <option value="CASH">Cash</option>
+                        <option value="UPI">UPI</option>
+                        <option value="CARD">Card</option>
+                      </select>
+                      <Input
+                        value={row.amount}
+                        onChange={(e) =>
+                          setPayRows((rs) =>
+                            rs.map((r, j) => (j === i ? { ...r, amount: e.target.value } : r)),
+                          )
+                        }
+                        inputMode="decimal"
+                        aria-label={`Payment ${i + 1} amount`}
+                        className="h-8"
+                      />
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setPayRows((rs) => rs.filter((_, j) => j !== i))}
+                      >
+                        ×
+                      </Button>
+                    </div>
+                  ))}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="justify-self-start"
+                    onClick={() =>
+                      setPayRows((rs) => [
+                        ...rs,
+                        {
+                          method: 'UPI',
+                          amount: String(
+                            remainingToPay(
+                              rs.map((r) => ({ method: r.method, amount: Number(r.amount) || 0 })),
+                              totals.total,
+                            ),
+                          ),
+                        },
+                      ])
+                    }
+                  >
+                    Add payment
+                  </Button>
+                  <p className="text-muted-foreground text-xs">
+                    {validatePayments(
+                      payRows.map((r) => ({ method: r.method, amount: Number(r.amount) || 0 })),
+                      totals.total,
+                    ) ?? 'Payments match the total.'}
+                  </p>
+                </div>
+              )}
+              {!splitPay && payment === 'CASH' && (
+                <div className="flex items-center gap-2 text-sm">
+                  <Input
+                    value={tendered}
+                    onChange={(e) => setTendered(e.target.value)}
+                    placeholder="Cash received"
+                    inputMode="decimal"
+                    aria-label="Cash received"
+                    className="h-8"
+                  />
+                  {change > 0 && (
+                    <span className="shrink-0 font-medium text-emerald-600 dark:text-emerald-400">
+                      Return {money(change)}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-3 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void sendKotAndHold()}
+                  disabled={busy || cart.length === 0}
+                  className="rounded-lg bg-sky-600 px-2 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-sky-500 disabled:opacity-40"
+                >
+                  KOT / Hold (F8)
+                </button>
+                <Button
+                  variant="outline"
+                  className="h-auto py-2.5 font-semibold"
+                  onClick={() => void saveBill(false)}
+                  disabled={busy || cart.length === 0}
+                >
+                  Save
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => void saveBill(true)}
+                  disabled={busy || cart.length === 0}
+                  className="rounded-lg bg-emerald-600 px-2 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-500 disabled:opacity-40"
+                >
+                  Save &amp; Print (F9)
+                </button>
+              </div>
+              {cart.length > 0 && (
+                <div className="flex justify-between">
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() => setPrinting({ type: 'bills', bills: [bill] })}
+                    onClick={() => setShowSplit(true)}
+                    disabled={itemCount < 2}
                   >
-                    Reprint
+                    <Scissors className="size-3.5" /> Split bill
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={resetBill}>
+                    Clear bill
                   </Button>
                 </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {recentBills}
 
       {optionsItem && (
         <BillingItemOptionsDialog

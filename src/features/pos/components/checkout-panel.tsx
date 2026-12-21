@@ -1,6 +1,7 @@
 'use client';
 
 import { useActionState, useTransition } from 'react';
+import { formatMoney } from '@/lib/money';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -82,31 +83,31 @@ export function CheckoutPanel({
       <div className="grid gap-2 text-sm">
         <div className="flex justify-between">
           <span className="text-muted-foreground">Subtotal</span>
-          <span>${totals.subtotal.toFixed(2)}</span>
+          <span>{formatMoney(totals.subtotal)}</span>
         </div>
         <div className="flex justify-between">
           <span className="text-muted-foreground">Discount</span>
-          <span>-${totals.discountAmount.toFixed(2)}</span>
+          <span>-{formatMoney(totals.discountAmount)}</span>
         </div>
         <div className="flex justify-between">
           <span className="text-muted-foreground">Tip</span>
-          <span>${totals.tipAmount.toFixed(2)}</span>
+          <span>{formatMoney(totals.tipAmount)}</span>
         </div>
         <div className="flex justify-between">
           <span className="text-muted-foreground">Tax</span>
-          <span>${totals.taxAmount.toFixed(2)}</span>
+          <span>{formatMoney(totals.taxAmount)}</span>
         </div>
         <div className="flex justify-between border-t pt-2 font-medium">
           <span>Total</span>
-          <span>${totals.total.toFixed(2)}</span>
+          <span>{formatMoney(totals.total)}</span>
         </div>
         <div className="flex justify-between">
           <span className="text-muted-foreground">Paid</span>
-          <span>${totals.paid.toFixed(2)}</span>
+          <span>{formatMoney(totals.paid)}</span>
         </div>
         <div className="flex justify-between font-medium">
           <span>Balance</span>
-          <span>${totals.balance.toFixed(2)}</span>
+          <span>{formatMoney(totals.balance)}</span>
         </div>
       </div>
 
@@ -129,7 +130,7 @@ export function CheckoutPanel({
         {couponState?.error && <p className="text-destructive text-sm">{couponState.error}</p>}
         {couponState?.success && couponState.discountAmount !== undefined && (
           <p className="text-sm text-emerald-600 dark:text-emerald-400">
-            Coupon applied: -${couponState.discountAmount.toFixed(2)}
+            Coupon applied: -{formatMoney(couponState.discountAmount)}
           </p>
         )}
       </form>
@@ -164,7 +165,7 @@ export function CheckoutPanel({
           {loyaltyState?.error && <p className="text-destructive text-sm">{loyaltyState.error}</p>}
           {loyaltyState?.success && loyaltyState.discountAmount !== undefined && (
             <p className="text-sm text-emerald-600 dark:text-emerald-400">
-              Points redeemed: -${loyaltyState.discountAmount.toFixed(2)}
+              Points redeemed: -{formatMoney(loyaltyState.discountAmount)}
             </p>
           )}
         </form>

@@ -74,7 +74,7 @@ test('Restaurant POS: menu -> table -> order -> kitchen -> checkout -> table fre
   await page.locator('#tipAmount').fill('2');
   await page.locator('#taxAmount').fill('1');
   await page.getByRole('button', { name: 'Update totals' }).click();
-  await expect(page.getByText('$19.00').first()).toBeVisible({ timeout: 10_000 }); // 16 + 2 + 1
+  await expect(page.getByText('₹19.00').first()).toBeVisible({ timeout: 10_000 }); // 16 + 2 + 1
 
   await page.getByRole('button', { name: 'Record payment' }).click();
   await expect(page.getByText('PAID')).toBeVisible({ timeout: 10_000 });

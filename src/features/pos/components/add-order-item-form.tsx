@@ -13,6 +13,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 
+import { formatMoney } from '@/lib/money';
+
 import { addOrderItem } from '../actions/order.action';
 import type { ActionResult } from '../actions/action-result';
 
@@ -39,14 +41,21 @@ export function AddOrderItemForm({
     <form action={formAction} className="flex flex-wrap items-end gap-3">
       <div className="grid min-w-48 flex-1 gap-1.5">
         <Label htmlFor="item-menu-item">Item</Label>
-        <Select name="menuItemId" required>
+        <Select
+          name="menuItemId"
+          required
+          items={menuItems.map((item) => ({
+            value: item.id,
+            label: `${item.name} — ${formatMoney(item.price)}`,
+          }))}
+        >
           <SelectTrigger id="item-menu-item" className="w-full">
             <SelectValue placeholder="Select an item" />
           </SelectTrigger>
           <SelectContent>
             {menuItems.map((item) => (
               <SelectItem key={item.id} value={item.id}>
-                {item.name} — ${item.price.toFixed(2)}
+                {item.name} — {formatMoney(item.price)}
               </SelectItem>
             ))}
           </SelectContent>

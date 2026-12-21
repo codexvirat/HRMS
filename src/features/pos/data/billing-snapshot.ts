@@ -48,6 +48,8 @@ export interface BillingSnapshot {
   categories: { id: string; name: string }[];
   items: SnapshotItem[];
   stations: KotStation[];
+  /** Dining tables (POS → Tables) for the table view. */
+  tables: { id: string; name: string; capacity: number }[];
   /** Active RECEIPT printer for silent bill printing through the print bridge. */
   receiptPrinter: KotPrinter | null;
 }
@@ -65,45 +67,50 @@ export async function getBillingSnapshot(
   deviceId?: string | null,
   role?: string | null,
 ): Promise<BillingSnapshot> {
-  const [organization, categories, items, device, stations, receiptPrinter] = await Promise.all([
-    getOrganization(organizationId),
-    prisma.posMenuCategory.findMany({
-      where: { organizationId },
-      orderBy: { sortOrder: 'asc' },
-      select: { id: true, name: true, stationId: true },
-    }),
-    prisma.posMenuItem.findMany({
-      where: { organizationId, isAvailable: true },
-      orderBy: { name: 'asc' },
-      include: {
-        variants: { orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] },
-        addonGroups: {
-          include: {
-            group: {
-              include: {
-                addons: {
-                  where: { isAvailable: true },
-                  orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+  const [organization, categories, items, device, stations, receiptPrinter, tables] =
+    await Promise.all([
+      getOrganization(organizationId),
+      prisma.posMenuCategory.findMany({
+        where: { organizationId },
+        orderBy: { sortOrder: 'asc' },
+        select: { id: true, name: true, stationId: true },
+      }),
+      prisma.posMenuItem.findMany({
+        where: { organizationId, isAvailable: true },
+        orderBy: { name: 'asc' },
+        include: {
+          variants: { orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] },
+          addonGroups: {
+            include: {
+              group: {
+                include: {
+                  addons: {
+                    where: { isAvailable: true },
+                    orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+                  },
                 },
               },
             },
           },
         },
-      },
-    }),
-    deviceId
-      ? prisma.posBillingDevice.findFirst({ where: { id: deviceId, organizationId } })
-      : Promise.resolve(null),
-    prisma.posStation.findMany({
-      where: { organizationId },
-      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-      include: { printer: true },
-    }),
-    prisma.printerDevice.findFirst({
-      where: { organizationId, type: 'RECEIPT', isActive: true },
-      orderBy: { name: 'asc' },
-    }),
-  ]);
+      }),
+      deviceId
+        ? prisma.posBillingDevice.findFirst({ where: { id: deviceId, organizationId } })
+        : Promise.resolve(null),
+      prisma.posStation.findMany({
+        where: { organizationId },
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+        include: { printer: true },
+      }),
+      prisma.printerDevice.findFirst({
+        where: { organizationId, type: 'RECEIPT', isActive: true },
+        orderBy: { name: 'asc' },
+      }),
+      prisma.posTable.findMany({
+        where: { organizationId },
+        select: { id: true, name: true, capacity: true },
+      }),
+    ]);
   const categoryStation = new Map(categories.map((c) => [c.id, c.stationId]));
   const asPrinter = (
     p: { name: string; ipAddress: string; port: number; isActive: boolean } | null,
@@ -152,6 +159,10 @@ export async function getBillingSnapshot(
     categories: categories.map((c) => ({ id: c.id, name: c.name })),
     stations: stations.map((s) => ({ id: s.id, name: s.name, printer: asPrinter(s.printer) })),
     receiptPrinter: asPrinter(receiptPrinter),
+    // Natural order: T2 before T10.
+    tables: tables.sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
+    ),
     items: items.map((item) => ({
       id: item.id,
       categoryId: item.categoryId,

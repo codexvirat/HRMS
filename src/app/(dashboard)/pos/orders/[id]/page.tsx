@@ -1,4 +1,5 @@
 import { notFound } from 'next/navigation';
+import { formatMoney } from '@/lib/money';
 
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -81,7 +82,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                     {item.notes && <p className="text-muted-foreground text-xs">{item.notes}</p>}
                   </div>
                   <div className="flex items-center gap-3">
-                    <span>${(item.quantity * Number(item.unitPrice)).toFixed(2)}</span>
+                    <span>{formatMoney(item.quantity * Number(item.unitPrice))}</span>
                     <OrderItemStatusBadge status={item.status} />
                     {order.status === 'OPEN' && (
                       <RemoveOrderItemButton orderId={order.id} orderItemId={item.id} />
@@ -123,7 +124,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
             {order.payments.map((payment) => (
               <div key={payment.id} className="flex justify-between">
                 <span>{payment.method}</span>
-                <span>${Number(payment.amount).toFixed(2)}</span>
+                <span>{formatMoney(Number(payment.amount))}</span>
               </div>
             ))}
           </CardContent>
