@@ -4,6 +4,7 @@
  */
 import type { BillSyncInput } from '../schemas/bill.schema';
 import type { SnapshotItem } from './billing-snapshot';
+import { normalizePayments } from './billing-split';
 import {
   computeBill,
   financialYearLabel,
@@ -162,6 +163,8 @@ export interface BillDraft {
   notes?: string | null;
   discount: BillDiscount | null;
   paymentMethod: 'CASH' | 'CARD' | 'UPI' | 'OTHER';
+  /** Split payment: when given, replaces the single paymentMethod (must sum to the total). */
+  payments?: { method: 'CASH' | 'CARD' | 'UPI' | 'OTHER'; amount: number }[];
 }
 
 /** Turns the cart into the exact payload that is printed, stored locally and synced. */
@@ -198,7 +201,11 @@ export function buildBillPayload(params: {
       addons: l.addons.map((a) => ({ name: a.name, price: a.price })),
       notes: null,
     })),
-    payments: totals.total > 0 ? [{ method: draft.paymentMethod, amount: totals.total }] : [],
+    payments: draft.payments?.length
+      ? normalizePayments(draft.payments)
+      : totals.total > 0
+        ? [{ method: draft.paymentMethod, amount: totals.total }]
+        : [],
     totals: {
       total: totals.total,
       taxAmount: totals.taxAmount,

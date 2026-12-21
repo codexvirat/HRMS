@@ -50,6 +50,7 @@ model Organization {
   posAddonGroups    PosAddonGroup[]
   posAddons         PosAddon[]
   posBillingDevices PosBillingDevice[]
+  posShiftCloses    PosShiftClose[]
 
   unitsOfMeasure      UnitOfMeasure[]
   inventoryCategories InventoryCategory[]
@@ -741,11 +742,48 @@ model PosBillingDevice {
   createdAt      DateTime  @default(now())
   lastSeenAt     DateTime?
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   orders       PosOrder[]
+  shiftCloses  PosShiftClose[]
 
   @@unique([organizationId, code])
   @@map("pos_billing_devices")
+}
+
+// A counter's day-end / shift close: the cashier's cash count against what
+// the bills say the drawer should hold. Computed on the device (works
+// offline) and synced; idempotent on clientId. Bills issued before a
+// counter's close can no longer be cancelled.
+model PosShiftClose {
+  id               String   @id @default(cuid())
+  organizationId   String
+  deviceId         String
+  clientId         String
+  openedAt         DateTime
+  closedAt         DateTime
+  openingCash      Decimal  @db.Decimal(10, 2)
+  countedCash      Decimal  @db.Decimal(10, 2)
+  expectedCash     Decimal  @db.Decimal(10, 2)
+  variance         Decimal  @db.Decimal(10, 2)
+  billCount        Int
+  cancelledCount   Int
+  grossSales       Decimal  @db.Decimal(12, 2)
+  discountTotal    Decimal  @db.Decimal(12, 2)
+  taxTotal         Decimal  @db.Decimal(12, 2)
+  paymentsByMethod Json // { CASH: 1200, UPI: 800, ... }
+  firstBillNumber  String?
+  lastBillNumber   String?
+  note             String?
+  closedBy         String?
+  createdAt        DateTime @default(now())
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  device       PosBillingDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, clientId])
+  @@index([organizationId, closedAt])
+  @@index([deviceId, closedAt])
+  @@map("pos_shift_closes")
 }
 
 enum PosTableStatus {
@@ -804,6 +842,11 @@ model PosOrder {
   clientId        String?
   deviceId        String?
   billedAt        DateTime?
+  // Cancellation (GST: an issued bill is never deleted — it stays in the
+  // series as CANCELLED with a reason; stock, ledger and CRM are reversed).
+  cancelledAt     DateTime?
+  cancelReason    String?
+  cancelledBy     String?
   createdAt       DateTime       @default(now())
   closedAt        DateTime?
 

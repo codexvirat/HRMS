@@ -142,4 +142,28 @@ describe('buildBillPayload', () => {
     expect(totals.total).toBe(420);
     expect(payload.totals.roundOff).toBe(0.1);
   });
+
+  it('uses split payments when given', () => {
+    const cart = addLine([], buildLine(lassi, null, []));
+    const { payload } = buildBillPayload({
+      clientId: '7f1c0d4e-2b7a-4c1e-9a3b-0c2d3e4f5a6b',
+      device: { id: 'dev1', code: 'C1' },
+      sequence: { fyLabel: '26-27', seq: 1 },
+      billedAt: new Date(),
+      cart,
+      draft: {
+        type: 'TAKEAWAY',
+        discount: null,
+        paymentMethod: 'CASH',
+        payments: [
+          { method: 'CASH', amount: 50 },
+          { method: 'UPI', amount: 44.4 },
+        ],
+      },
+    });
+    expect(payload.payments).toEqual([
+      { method: 'CASH', amount: 50 },
+      { method: 'UPI', amount: 44.4 },
+    ]);
+  });
 });
