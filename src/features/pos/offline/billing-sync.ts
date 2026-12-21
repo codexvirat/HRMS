@@ -12,8 +12,15 @@
  */
 import type { BillingSnapshot } from '../data/billing-snapshot';
 import {
+  dirtyRunningOrders,
   getDevice,
+  markRunningPushed,
+  mergeServerRunningOrders,
   pendingBills,
+  pendingKots,
+  removeKots,
+  toRunningSync,
+  type ServerRunningOrder,
   pendingCancels,
   pendingShifts,
   saveSnapshot,
@@ -127,7 +134,29 @@ async function run(): Promise<SyncResult> {
     }
   }
 
-  // 3. Day-end closes.
+  // 3. KOT tickets for the kitchen display.
+  const kots = await pendingKots();
+  if (kots.length > 0) {
+    const r = await post('/api/pos/billing/kots', { kots: kots.slice(0, 100) }, result);
+    if (r.outcome === 'STOP') return result;
+    // Accepted, or rejected as malformed: either way don't resend forever.
+    await removeKots(kots.slice(0, 100).map((k) => k.clientId));
+  }
+
+  // 4. Running orders: push this counter's changes, then take everyone else's.
+  const dirty = await dirtyRunningOrders();
+  if (dirty.length > 0) {
+    const r = await post(
+      '/api/pos/billing/running',
+      { orders: dirty.slice(0, 100).map(toRunningSync) },
+      result,
+    );
+    if (r.outcome === 'STOP') return result;
+    if (r.outcome === 'OK') await markRunningPushed(dirty.slice(0, 100));
+  }
+  if (!(await pullRunningOrders(result))) return result;
+
+  // 5. Day-end closes.
   for (const shift of await pendingShifts()) {
     const r = await post('/api/pos/billing/shifts', shift.payload, result);
     if (r.outcome === 'STOP') return result;
@@ -142,6 +171,27 @@ async function run(): Promise<SyncResult> {
     }
   }
   return result;
+}
+
+/** Fetches every counter's open running orders and merges them in. */
+async function pullRunningOrders(result: SyncResult): Promise<boolean> {
+  try {
+    const res = await fetch('/api/pos/billing/running', {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    if (res.status === 401) {
+      result.stoppedBecause = 'SIGNED_OUT';
+      return false;
+    }
+    if (!res.ok) return true;
+    const body = await res.json();
+    await mergeServerRunningOrders((body.data ?? []) as ServerRunningOrder[]);
+    return true;
+  } catch {
+    result.stoppedBecause = 'OFFLINE';
+    return false;
+  }
 }
 
 /** Downloads the menu snapshot (and this device's last synced sequence) into IndexedDB. */

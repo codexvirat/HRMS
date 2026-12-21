@@ -104,3 +104,66 @@ export const shiftCloseSchema = z.object({
 });
 
 export type ShiftCloseInput = z.infer<typeof shiftCloseSchema>;
+
+const orderType = z.enum(['DINE_IN', 'TAKEAWAY', 'DELIVERY']);
+
+/** A counter's running order (held table / token), pushed for other counters and the floor. */
+export const runningOrderSyncSchema = z.object({
+  clientId: z.string().uuid(),
+  deviceId: z.string().min(1).nullable().optional(),
+  label: z.string().trim().min(1).max(60),
+  orderType,
+  tableLabel: z.string().trim().max(50).nullable().optional(),
+  status: z.enum(['OPEN', 'SETTLED', 'DISCARDED']),
+  clientUpdatedAt: z.string().datetime({ offset: true }),
+  data: z
+    .object({
+      cart: z.array(z.record(z.string(), z.unknown())).max(300),
+      sent: z.record(z.string(), z.unknown()),
+      customerName: z.string().max(150).optional().default(''),
+      customerPhone: z.string().max(30).optional().default(''),
+      billPrintedAt: z.string().nullable().optional(),
+      createdAt: z.string(),
+    })
+    .refine((d) => JSON.stringify(d).length < 200_000, 'Order too large'),
+});
+
+export const runningOrdersPushSchema = z.object({
+  orders: z.array(runningOrderSyncSchema).max(100),
+});
+
+export type RunningOrderSyncInput = z.infer<typeof runningOrderSyncSchema>;
+
+/** KOT tickets printed at a counter, for the kitchen display. */
+export const kotSyncSchema = z.object({
+  clientId: z.string().uuid(),
+  deviceId: z.string().min(1).nullable().optional(),
+  kotNumber: z.number().int().min(1).max(100_000),
+  stationId: z.string().max(60).nullable().optional(),
+  stationName: z.string().trim().min(1).max(40),
+  orderLabel: z.string().trim().min(1).max(60),
+  orderType,
+  tableLabel: z.string().trim().max(50).nullable().optional(),
+  billNumber: z.string().max(16).nullable().optional(),
+  sentAt: z.string().datetime({ offset: true }),
+  items: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(150),
+        variantName: z.string().max(100).nullable().optional(),
+        addons: z.array(z.string().max(100)).max(30).default([]),
+        quantity: z
+          .number()
+          .int()
+          .min(-999)
+          .max(999)
+          .refine((q) => q !== 0),
+      }),
+    )
+    .min(1)
+    .max(200),
+});
+
+export const kotsPushSchema = z.object({ kots: z.array(kotSyncSchema).max(100) });
+
+export type KotSyncInput = z.infer<typeof kotSyncSchema>;

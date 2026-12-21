@@ -255,6 +255,11 @@ Stripe/Razorpay are connected (Section 9).
     - When a bill is saved, any items not sent yet go to the kitchen automatically (turn
       off in **Printing**). Quick-service counters can skip Hold and just bill.
     - Each station's KOT goes to its own printer; KOT numbers restart at 1 every day.
+    - **Several counters:** running tables are shared. A table put on hold at one counter
+      shows as running on every counter's floor within about 10 seconds (or press **Sync
+      now**), and any counter can add to it or settle it. Offline, a counter keeps working
+      with what it last saw and catches up when back online; if two counters change the
+      same open order, the latest change wins.
   - **Printing without dialogs, even offline:** run the small **print bridge** on each
     counter computer (see `tools/print-bridge/README.md`; needs Node.js) and set its
     address in **Billing → Printing** (default `http://127.0.0.1:9123`, click **Test
@@ -267,7 +272,8 @@ Stripe/Razorpay are connected (Section 9).
   bill cancelled that day with the reason and who cancelled it.
   - Menu changes reach a counter when it's online (**Refresh menu**, or on reopening).
     Offline, it bills at the prices it last downloaded.
-- **Tables** — your floor plan and which tables are occupied.
+- **Table setup** — add your tables (name and seats). Orders for a table are taken on
+  **Billing** (floor view), not here.
 - **Menu** — categories and items you sell, with prices. **Billing options** on each item
   sets its short code, GST rate (blank = the default rate in Admin → Settings), HSN/SAC,
   **variants** (e.g. Half 180 / Full 280) and which **add-on groups** apply. Add-on
@@ -278,7 +284,11 @@ Stripe/Razorpay are connected (Section 9).
   fully paid automatically: removes the right amount of ingredients from Inventory
   (if a recipe is set up), records the sale in Finance, and updates the customer's CRM
   profile.
-- **Kitchen** — a live screen of what's cooking, for the kitchen staff.
+- **Kitchen** — the kitchen display: every KOT sent from any counter appears as a ticket
+  (KOT number, table or token, items, cancellations struck through, minutes waiting —
+  red after 15). Filter by station (Kitchen / Bar), tap **Start → Ready → Served**. The
+  screen refreshes by itself every few seconds. KOTs made while a counter is offline
+  arrive when it reconnects.
 - Every order has **Print Bill** / **Print KOT** buttons that send to a configured
   network printer (Section 7's Integrations module).
 

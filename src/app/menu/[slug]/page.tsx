@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { formatMoney } from '@/lib/money';
 import { notFound } from 'next/navigation';
 
 import { getPublicMenu } from '@/features/pos/data/menu';
@@ -42,7 +43,7 @@ export default async function PublicMenuPage({ params }: { params: Promise<{ slu
                         <p className="text-muted-foreground text-sm">{item.description}</p>
                       )}
                     </div>
-                    <span className="shrink-0 font-medium">${item.price.toFixed(2)}</span>
+                    <span className="shrink-0 font-medium">{formatMoney(item.price)}</span>
                   </li>
                 ))}
               </ul>

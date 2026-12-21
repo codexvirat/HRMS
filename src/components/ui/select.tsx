@@ -6,7 +6,48 @@ import { Select as SelectPrimitive } from '@base-ui/react/select';
 import { cn } from '@/lib/utils';
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from 'lucide-react';
 
-const Select = SelectPrimitive.Root;
+/** Plain text of a React node (for an option's label). */
+function nodeText(node: React.ReactNode): string {
+  if (node == null || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(nodeText).join('');
+  if (React.isValidElement<{ children?: React.ReactNode }>(node))
+    return nodeText(node.props.children);
+  return '';
+}
+
+/** Collects { value, label } from every <SelectItem> rendered inside the tree. */
+function collectItems(node: React.ReactNode, out: { value: unknown; label: string }[]) {
+  React.Children.forEach(node, (child) => {
+    if (!React.isValidElement<{ value?: unknown; children?: React.ReactNode }>(child)) return;
+    if (child.type === SelectItem) {
+      out.push({ value: child.props.value, label: nodeText(child.props.children) });
+      return;
+    }
+    collectItems(child.props.children, out);
+  });
+  return out;
+}
+
+/**
+ * Base UI's Select.Value can only show an option's label (instead of its raw
+ * value, e.g. a database id) when the Root knows the items. Unless the caller
+ * passes `items`, they are derived from the <SelectItem>s in the children.
+ */
+function Select<Value, Multiple extends boolean | undefined = false>(
+  props: SelectPrimitive.Root.Props<Value, Multiple>,
+) {
+  const derived = React.useMemo(
+    () => (props.items ? undefined : collectItems(props.children, [])),
+    [props.items, props.children],
+  );
+  return (
+    <SelectPrimitive.Root
+      {...props}
+      items={(props.items ?? derived) as SelectPrimitive.Root.Props<Value, Multiple>['items']}
+    />
+  );
+}
 
 function SelectGroup({ className, ...props }: SelectPrimitive.Group.Props) {
   return (

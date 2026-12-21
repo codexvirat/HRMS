@@ -52,6 +52,8 @@ model Organization {
   posBillingDevices PosBillingDevice[]
   posShiftCloses    PosShiftClose[]
   posStations       PosStation[]
+  posRunningOrders  PosRunningOrder[]
+  posKots           PosKot[]
 
   unitsOfMeasure      UnitOfMeasure[]
   inventoryCategories InventoryCategory[]
@@ -756,6 +758,68 @@ model PosStation {
   @@unique([organizationId, name])
   @@index([organizationId])
   @@map("pos_stations")
+}
+
+// An order on hold at a counter (a table or a takeaway token), shared so every
+// counter's floor view and the kitchen see the same running orders. Counters
+// keep working offline from their own copy and push changes when online;
+// the newest client edit wins (clientUpdatedAt). `data` holds the cart,
+// what was already sent to the kitchen, customer and pre-bill state.
+model PosRunningOrder {
+  id              String       @id @default(cuid())
+  organizationId  String
+  clientId        String
+  deviceId        String?
+  label           String
+  orderType       PosOrderType
+  tableLabel      String?
+  data            Json
+  // OPEN | SETTLED | DISCARDED
+  status          String       @default("OPEN")
+  clientUpdatedAt DateTime
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, clientId])
+  @@index([organizationId, status])
+  @@map("pos_running_orders")
+}
+
+enum PosKotStatus {
+  PENDING
+  PREPARING
+  READY
+  SERVED
+}
+
+// A kitchen order ticket as printed at a counter, synced for the kitchen
+// display (KDS). One per station per send; items with a negative quantity
+// are cancellations.
+model PosKot {
+  id             String       @id @default(cuid())
+  organizationId String
+  clientId       String
+  deviceId       String?
+  kotNumber      Int
+  stationId      String?
+  stationName    String
+  orderLabel     String
+  orderType      PosOrderType
+  tableLabel     String?
+  billNumber     String?
+  items          Json // [{ name, variantName, addons: string[], quantity }]
+  status         PosKotStatus @default(PENDING)
+  sentAt         DateTime
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, clientId])
+  @@index([organizationId, status, sentAt])
+  @@map("pos_kots")
 }
 
 // A billing counter/terminal. Each device issues bills in its own number

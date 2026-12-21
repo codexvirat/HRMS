@@ -12,17 +12,23 @@
  * lose a printed bill. Never import from server code — `indexedDB` only
  * exists in the browser.
  */
-import type { BillSyncInput, ShiftCloseInput } from '../schemas/bill.schema';
+import type {
+  BillSyncInput,
+  KotSyncInput,
+  RunningOrderSyncInput,
+  ShiftCloseInput,
+} from '../schemas/bill.schema';
 import type { BillingSnapshot } from '../data/billing-snapshot';
 import { allocateSequence, type CartLine, type StoredSequence } from '../data/billing-cart';
 import type { SentMap } from '../data/kot';
 
 const DB_NAME = 'hrms-billing';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const META = 'meta';
 const BILLS = 'bills';
 const SHIFTS = 'shifts';
 const DRAFTS = 'drafts';
+const KOTS = 'kots';
 
 export interface DeviceRegistration {
   id: string;
@@ -77,6 +83,9 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(DRAFTS)) {
         db.createObjectStore(DRAFTS, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(KOTS)) {
+        db.createObjectStore(KOTS, { keyPath: 'clientId' });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -289,7 +298,10 @@ export async function updateBill(clientId: string, patch: Partial<LocalBill>): P
 /**
  * An order sent to the kitchen but not billed yet (a dine-in table, or a
  * takeaway token). `sent` records what each KOT already covered so later
- * KOTs print only the change. Kept on this device until it is billed.
+ * KOTs print only the change. Shared with other counters through the
+ * server: `dirty` = changed here and not pushed yet; a settled/discarded
+ * order stays as a tombstone until the server has it, so a pull can't bring
+ * it back.
  */
 export interface RunningOrder {
   id: string;
@@ -304,27 +316,157 @@ export interface RunningOrder {
   billPrintedAt?: string | null;
   createdAt: string;
   updatedAt: string;
+  status?: 'OPEN' | 'SETTLED' | 'DISCARDED';
+  dirty?: boolean;
+  deviceId?: string | null;
 }
 
+async function allRunning(): Promise<RunningOrder[]> {
+  const db = await openDb();
+  return (await promisify(db.transaction(DRAFTS).objectStore(DRAFTS).getAll())) as RunningOrder[];
+}
+
+/** Saves a change made on this counter (to be pushed to the server). */
 export async function saveRunningOrder(order: RunningOrder): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(DRAFTS, 'readwrite');
-  tx.objectStore(DRAFTS).put(order);
+  tx.objectStore(DRAFTS).put({ ...order, status: order.status ?? 'OPEN', dirty: true });
   await done(tx);
 }
 
+/** Open orders, for the floor view and the running chips. */
 export async function listRunningOrders(): Promise<RunningOrder[]> {
-  const db = await openDb();
-  const all = (await promisify(
-    db.transaction(DRAFTS).objectStore(DRAFTS).getAll(),
-  )) as RunningOrder[];
-  return all.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return (await allRunning())
+    .filter((o) => (o.status ?? 'OPEN') === 'OPEN')
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
-export async function deleteRunningOrder(id: string): Promise<void> {
+/** Settled or discarded here: kept as a tombstone until the server knows. */
+export async function closeRunningOrder(id: string, status: 'SETTLED' | 'DISCARDED') {
   const db = await openDb();
   const tx = db.transaction(DRAFTS, 'readwrite');
-  tx.objectStore(DRAFTS).delete(id);
+  const store = tx.objectStore(DRAFTS);
+  const current = (await promisify(store.get(id))) as RunningOrder | undefined;
+  if (current) {
+    store.put({ ...current, status, dirty: true, updatedAt: new Date().toISOString() });
+  }
+  await done(tx);
+}
+
+export function toRunningSync(order: RunningOrder): RunningOrderSyncInput {
+  return {
+    clientId: order.id,
+    deviceId: order.deviceId ?? null,
+    label: order.label,
+    orderType: order.orderType,
+    tableLabel: order.tableLabel || null,
+    status: order.status ?? 'OPEN',
+    clientUpdatedAt: order.updatedAt,
+    data: {
+      cart: order.cart as unknown as Record<string, unknown>[],
+      sent: order.sent as unknown as Record<string, unknown>,
+      customerName: order.customerName,
+      customerPhone: order.customerPhone,
+      billPrintedAt: order.billPrintedAt ?? null,
+      createdAt: order.createdAt,
+    },
+  };
+}
+
+export async function dirtyRunningOrders(): Promise<RunningOrder[]> {
+  return (await allRunning()).filter((o) => o.dirty);
+}
+
+/** After a successful push: clean, and drop tombstones the server now has. */
+export async function markRunningPushed(pushed: RunningOrder[]): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(DRAFTS, 'readwrite');
+  const store = tx.objectStore(DRAFTS);
+  for (const sentCopy of pushed) {
+    const current = (await promisify(store.get(sentCopy.id))) as RunningOrder | undefined;
+    if (!current || current.updatedAt !== sentCopy.updatedAt) continue; // edited meanwhile
+    if ((current.status ?? 'OPEN') !== 'OPEN') store.delete(current.id);
+    else store.put({ ...current, dirty: false });
+  }
+  await done(tx);
+}
+
+export interface ServerRunningOrder {
+  clientId: string;
+  deviceId: string | null;
+  label: string;
+  orderType: 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY';
+  tableLabel: string | null;
+  clientUpdatedAt: string;
+  data: {
+    cart: CartLine[];
+    sent: SentMap;
+    customerName?: string;
+    customerPhone?: string;
+    billPrintedAt?: string | null;
+    createdAt: string;
+  };
+}
+
+/**
+ * Brings in other counters' running orders. Local unpushed changes and
+ * local tombstones win; a clean local order the server no longer has open
+ * was settled/discarded elsewhere and is removed.
+ */
+export async function mergeServerRunningOrders(server: ServerRunningOrder[]): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(DRAFTS, 'readwrite');
+  const store = tx.objectStore(DRAFTS);
+  const local = (await promisify(store.getAll())) as RunningOrder[];
+  const byId = new Map(local.map((o) => [o.id, o]));
+  const serverIds = new Set(server.map((s) => s.clientId));
+  for (const s of server) {
+    const mine = byId.get(s.clientId);
+    if (mine && (mine.dirty || (mine.status ?? 'OPEN') !== 'OPEN')) continue;
+    store.put({
+      id: s.clientId,
+      label: s.label,
+      orderType: s.orderType,
+      tableLabel: s.tableLabel ?? '',
+      customerName: s.data.customerName ?? '',
+      customerPhone: s.data.customerPhone ?? '',
+      cart: s.data.cart,
+      sent: s.data.sent,
+      billPrintedAt: s.data.billPrintedAt ?? null,
+      createdAt: s.data.createdAt,
+      updatedAt: s.clientUpdatedAt,
+      status: 'OPEN',
+      dirty: false,
+      deviceId: s.deviceId,
+    } satisfies RunningOrder);
+  }
+  for (const mine of local) {
+    if (!mine.dirty && (mine.status ?? 'OPEN') === 'OPEN' && !serverIds.has(mine.id)) {
+      store.delete(mine.id);
+    }
+  }
+  await done(tx);
+}
+
+// --- KOT tickets queued for the kitchen display ------------------------------
+
+export async function queueKots(kots: KotSyncInput[]): Promise<void> {
+  if (kots.length === 0) return;
+  const db = await openDb();
+  const tx = db.transaction(KOTS, 'readwrite');
+  for (const kot of kots) tx.objectStore(KOTS).put(kot);
+  await done(tx);
+}
+
+export async function pendingKots(): Promise<KotSyncInput[]> {
+  const db = await openDb();
+  return (await promisify(db.transaction(KOTS).objectStore(KOTS).getAll())) as KotSyncInput[];
+}
+
+export async function removeKots(clientIds: string[]): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(KOTS, 'readwrite');
+  for (const id of clientIds) tx.objectStore(KOTS).delete(id);
   await done(tx);
 }
 

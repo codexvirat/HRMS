@@ -1,6 +1,8 @@
 import { requireActiveOrganizationId } from '@/core/infrastructure/auth/session';
+import { KitchenDisplay } from '@/features/pos/components/kitchen-display';
 import { KitchenItemCard } from '@/features/pos/components/kitchen-item-card';
 import { getKitchenItems } from '@/features/pos/data/orders';
+import { getKitchenTickets } from '@/features/pos/data/running-orders';
 
 const TYPE_LABELS: Record<string, string> = {
   DINE_IN: 'Dine-in',
@@ -8,49 +10,47 @@ const TYPE_LABELS: Record<string, string> = {
   DELIVERY: 'Delivery',
 };
 
-const COLUMNS = [
-  { status: 'PENDING', title: 'Pending' },
-  { status: 'PREPARING', title: 'Preparing' },
-  { status: 'READY', title: 'Ready to serve' },
-] as const;
-
+/**
+ * Kitchen display. KOT tickets sent from Billing (every counter) are the
+ * main view; items from orders still open on the older Orders screen are
+ * listed underneath so nothing is missed while those finish.
+ */
 export default async function KitchenPage() {
   const organizationId = await requireActiveOrganizationId();
-  const items = await getKitchenItems(organizationId);
+  const [tickets, legacyItems] = await Promise.all([
+    getKitchenTickets(organizationId),
+    getKitchenItems(organizationId),
+  ]);
 
   return (
-    <div className="grid gap-4 lg:grid-cols-3">
-      {COLUMNS.map((column) => {
-        const columnItems = items.filter((item) => item.status === column.status);
-        return (
-          <div key={column.status} className="grid gap-3">
-            <h3 className="text-sm font-semibold">
-              {column.title} ({columnItems.length})
-            </h3>
-            {columnItems.length === 0 ? (
-              <p className="text-muted-foreground text-sm">Nothing here.</p>
-            ) : (
-              columnItems.map((item) => {
-                const tableNames = item.order.tables.map((t) => t.table.name).join(', ');
-                const destination = tableNames
-                  ? `${TYPE_LABELS[item.order.type]} · ${tableNames}`
-                  : TYPE_LABELS[item.order.type];
-                return (
-                  <KitchenItemCard
-                    key={item.id}
-                    orderItemId={item.id}
-                    itemName={item.menuItem.name}
-                    quantity={item.quantity}
-                    notes={item.notes}
-                    status={item.status}
-                    destination={destination}
-                  />
-                );
-              })
-            )}
+    <div className="grid gap-8">
+      <KitchenDisplay tickets={tickets} />
+
+      {legacyItems.length > 0 && (
+        <section className="grid gap-3">
+          <h3 className="text-sm font-semibold">From the old Orders screen</h3>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {legacyItems.map((item) => {
+              const tableNames = item.order.tables.map((t) => t.table.name).join(', ');
+              return (
+                <KitchenItemCard
+                  key={item.id}
+                  orderItemId={item.id}
+                  itemName={item.menuItem.name}
+                  quantity={item.quantity}
+                  notes={item.notes}
+                  status={item.status}
+                  destination={
+                    tableNames
+                      ? `${TYPE_LABELS[item.order.type]} · ${tableNames}`
+                      : TYPE_LABELS[item.order.type]
+                  }
+                />
+              );
+            })}
           </div>
-        );
-      })}
+        </section>
+      )}
     </div>
   );
 }

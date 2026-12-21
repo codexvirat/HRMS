@@ -39,7 +39,8 @@ import {
   getSnapshot,
   billsSince,
   cancelLocalBill,
-  deleteRunningOrder,
+  closeRunningOrder,
+  queueKots,
   getPrintSettings,
   listRunningOrders,
   nextKotNumber,
@@ -81,7 +82,8 @@ import { BillingItemOptionsDialog } from './billing-item-options-dialog';
 
 type OrderType = BillDraft['type'];
 
-const SYNC_INTERVAL_MS = 60_000;
+// Also how often other counters' tables refresh on the floor view.
+const SYNC_INTERVAL_MS = 10_000;
 
 // Each category gets a colour, shown as a dot in the sidebar and a stripe on its item tiles.
 const CATEGORY_BORDERS = [
@@ -251,6 +253,7 @@ export function BillingScreen() {
     async (quiet = true) => {
       const result = await syncPendingBills();
       await reloadBills();
+      setRunningOrders(await listRunningOrders());
       for (const r of result.rejected) {
         toast.error(`Bill ${r.billNumber} was rejected: ${r.error}`);
       }
@@ -355,12 +358,37 @@ export function BillingScreen() {
     const tz = snapshot.organization.timeZone;
     const kotNumber = await nextKotNumber(zonedToday(tz));
     const at = new Date();
+    const table = orderType === 'DINE_IN' ? tableLabel || null : null;
+    const label =
+      activeOrder?.label ??
+      (table ? `Table ${table}` : orderType === 'TAKEAWAY' ? 'Takeaway' : 'Delivery');
+    // Every KOT also goes to the kitchen display (synced; works offline).
+    await queueKots(
+      kots.map((kot) => ({
+        clientId: crypto.randomUUID(),
+        deviceId: device.id,
+        kotNumber,
+        stationId: kot.station.id === 'unrouted' ? null : kot.station.id,
+        stationName: kot.station.name,
+        orderLabel: label,
+        orderType,
+        tableLabel: table,
+        billNumber: billNumber ?? null,
+        sentAt: at.toISOString(),
+        items: kot.lines.map((l) => ({
+          name: l.name,
+          variantName: l.variantName,
+          addons: l.addons,
+          quantity: l.quantity,
+        })),
+      })),
+    );
     return kots.map((kot) => ({
       kot,
       header: {
         kotNumber,
         orderType,
-        tableLabel: orderType === 'DINE_IN' ? tableLabel || null : null,
+        tableLabel: table,
         counter: device.code,
         at,
         timeZone: tz,
@@ -443,6 +471,7 @@ export function BillingScreen() {
         cart,
         sent: markAllSent(cart),
         billPrintedAt: null,
+        deviceId: device?.id ?? null,
         createdAt: activeOrder?.createdAt ?? now,
         updatedAt: now,
       });
@@ -450,6 +479,7 @@ export function BillingScreen() {
       resetBill();
       await reloadRunning();
       afterOrderDone();
+      if (online) void sync();
     } finally {
       setBusy(false);
     }
@@ -528,10 +558,11 @@ export function BillingScreen() {
       return;
     const kots = buildKots([], activeOrder.sent, resolveStation);
     await dispatchPrints(await kotJobs(kots), []);
-    await deleteRunningOrder(activeOrder.id);
+    await closeRunningOrder(activeOrder.id, 'DISCARDED');
     resetBill();
     await reloadRunning();
     afterOrderDone();
+    if (online) void sync();
   }
 
   async function saveSplit(result: SplitResult) {
@@ -564,7 +595,7 @@ export function BillingScreen() {
       toast.success(`Saved ${issued.length} bills: ${issued.map((b) => b.billNumber).join(', ')}`);
       const kots = printSettings.autoKot ? buildKots(cart, sent, resolveStation) : [];
       const jobs = await kotJobs(kots);
-      if (activeOrder) await deleteRunningOrder(activeOrder.id);
+      if (activeOrder) await closeRunningOrder(activeOrder.id, 'SETTLED');
       setShowSplit(false);
       resetBill();
       await Promise.all([reloadBills(), reloadRunning()]);
@@ -683,6 +714,7 @@ export function BillingScreen() {
       await saveRunningOrder(updated);
       setActiveOrder(updated);
       await reloadRunning();
+      if (online) void sync();
     }
     toast.success('Bill printed — the order stays open until you settle it.');
   }
@@ -728,7 +760,7 @@ export function BillingScreen() {
       toast.success(`Bill ${bill.billNumber} settled · ${money(bill.payload.totals.total)}`);
       const kots = printSettings.autoKot ? buildKots(cart, sent, resolveStation) : [];
       const jobs = await kotJobs(kots, bill.billNumber);
-      if (activeOrder) await deleteRunningOrder(activeOrder.id);
+      if (activeOrder) await closeRunningOrder(activeOrder.id, 'SETTLED');
       resetBill();
       await Promise.all([reloadBills(), reloadRunning()]);
       afterOrderDone();
