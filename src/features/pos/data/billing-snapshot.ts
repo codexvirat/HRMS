@@ -30,7 +30,7 @@ export interface SnapshotItem {
 
 export interface BillingSnapshot {
   generatedAt: string;
-  organization: { name: string; gstin: string | null; timeZone: string };
+  organization: { name: string; gstin: string | null; timeZone: string; currency: string };
   device: { id: string; code: string; name: string; lastSequence: number; fyLabel: string } | null;
   categories: { id: string; name: string }[];
   items: SnapshotItem[];
@@ -102,7 +102,12 @@ export async function getBillingSnapshot(
 
   return {
     generatedAt: new Date().toISOString(),
-    organization: { name: organization.name, gstin: settings.gstin ?? null, timeZone },
+    organization: {
+      name: organization.name,
+      gstin: settings.gstin ?? null,
+      timeZone,
+      currency: settings.currency || 'INR',
+    },
     device: device
       ? { id: device.id, code: device.code, name: device.name, lastSequence, fyLabel }
       : null,

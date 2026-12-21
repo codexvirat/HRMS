@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 
 const links = [
+  { href: '/pos/billing', label: 'Billing' },
   { href: '/pos/orders', label: 'Orders' },
   { href: '/pos/kitchen', label: 'Kitchen' },
   { href: '/pos/tables', label: 'Tables' },

@@ -196,8 +196,33 @@ Stripe/Razorpay are connected (Section 9).
 
 ### Restaurant POS (point of sale)
 
+- **Billing** — the fast counter billing screen, and it **keeps working without
+  internet**:
+  - Type an item's **short code** (e.g. `PBM`) or name and press **Enter** to add it; tap
+    items by category; items with sizes or add-ons open a picker.
+  - Choose Takeaway / Dine-in (with table) / Delivery, an optional customer phone, a
+    discount in ₹ or %, and Cash / UPI / Card (enter cash received to see the change).
+  - **F9** (or Ctrl+Enter) saves and prints an 80mm receipt with CGST/SGST and round off.
+    Pick the receipt printer in the print dialog once; the browser remembers it.
+  - **First time on each counter (needs internet once):** open Billing and click
+    **Register this counter**. Each counter gets its own bill series (`C1/26-27/00001`,
+    `C2/…`; a new series each financial year), so two counters never print the same
+    number, even offline.
+  - **Offline:** keep the Billing page open, or reopen it (it loads from the browser's
+    cache). The badge shows **Offline**; bills are saved on that device and marked
+    **Pending**. When the connection returns they sync automatically (or press **Sync
+    now**), and stock, Finance and CRM update just like any other sale, dated when the
+    bill was made. Don't clear the browser data of a counter while bills are pending.
+  - A bill the server refuses (e.g. its totals don't add up) is marked **Rejected** with
+    the reason and kept for review; it is never deleted.
+  - Menu changes reach a counter when it's online (**Refresh menu**, or on reopening).
+    Offline, it bills at the prices it last downloaded.
 - **Tables** — your floor plan and which tables are occupied.
-- **Menu** — categories and items you sell, with prices.
+- **Menu** — categories and items you sell, with prices. **Billing options** on each item
+  sets its short code, GST rate (blank = the default rate in Admin → Settings), HSN/SAC,
+  **variants** (e.g. Half 180 / Full 280) and which **add-on groups** apply. Add-on
+  groups (e.g. "Extras": Extra butter +30, Cheese +40, choose up to 2) are created once
+  in the Add-on groups section and reused across items.
 - **Orders** — start a new order, add items, optionally apply a CRM coupon code, and take
   payment (splitting across multiple payment methods is supported). Marking an order
   fully paid automatically: removes the right amount of ingredients from Inventory
