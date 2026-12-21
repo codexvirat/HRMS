@@ -1,5 +1,7 @@
 import { Socket } from 'node:net';
 
+import { EscPosWriter } from '@/features/pos/data/escpos-writer';
+
 // Pure ESC/POS byte-buffer builders, deliberately free of any Prisma/env
 // import (same reasoning as pos/data/order-totals.ts: testable without
 // pulling in the database). The command set implemented here is the
@@ -8,73 +10,44 @@ import { Socket } from 'node:net';
 // alignment, line feed, and full paper cut. This cannot be verified against
 // physical hardware in this environment — see sendToPrinter()'s doc comment.
 
-const ESC = 0x1b;
-const GS = 0x1d;
-const LF = 0x0a;
-
-function init(): number[] {
-  return [ESC, 0x40]; // ESC @ — reset the printer to its default state
-}
-
-function bold(on: boolean): number[] {
-  return [ESC, 0x45, on ? 1 : 0]; // ESC E n
-}
-
-function align(mode: 'left' | 'center' | 'right'): number[] {
-  const n = mode === 'left' ? 0 : mode === 'center' ? 1 : 2;
-  return [ESC, 0x61, n]; // ESC a n
-}
-
-function feed(lines = 1): number[] {
-  return Array.from({ length: lines }, () => LF);
-}
-
-function cut(): number[] {
-  return [GS, 0x56, 0x00]; // GS V 0 — full cut
-}
-
-function textBytes(value: string): number[] {
-  // ESC/POS printers default to a single-byte codepage — plain ASCII is the
-  // only encoding guaranteed to round-trip across every vendor's default
-  // codepage, so non-ASCII characters are stripped rather than risking
-  // mojibake on hardware this environment cannot test against.
-  return Array.from(Buffer.from(value.replace(/[^\x20-\x7e\n]/g, ''), 'ascii'));
-}
-
+// The byte-level command set lives in pos/data/escpos-writer.ts (shared
+// with the offline billing screen); this wrapper keeps the Buffer API the
+// server-side print action uses.
 class EscPosBuilder {
-  private bytes: number[] = [...init()];
+  private readonly writer = new EscPosWriter(32);
 
   line(value = ''): this {
-    this.bytes.push(...textBytes(value), LF);
+    this.writer.line(value);
     return this;
   }
 
   bold(value: string): this {
-    this.bytes.push(...bold(true), ...textBytes(value), ...bold(false), LF);
+    this.writer.bold(value);
     return this;
   }
 
   align(mode: 'left' | 'center' | 'right'): this {
-    this.bytes.push(...align(mode));
+    this.writer.align(mode);
     return this;
   }
 
-  divider(char = '-', width = 32): this {
-    return this.line(char.repeat(width));
+  divider(char = '-'): this {
+    this.writer.divider(char);
+    return this;
   }
 
   feed(lines = 1): this {
-    this.bytes.push(...feed(lines));
+    this.writer.feed(lines);
     return this;
   }
 
   cut(): this {
-    this.bytes.push(...cut());
+    this.writer.cut();
     return this;
   }
 
   build(): Buffer {
-    return Buffer.from(this.bytes);
+    return Buffer.from(this.writer.toBytes());
   }
 }
 

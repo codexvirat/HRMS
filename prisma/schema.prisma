@@ -51,6 +51,7 @@ model Organization {
   posAddons         PosAddon[]
   posBillingDevices PosBillingDevice[]
   posShiftCloses    PosShiftClose[]
+  posStations       PosStation[]
 
   unitsOfMeasure      UnitOfMeasure[]
   inventoryCategories InventoryCategory[]
@@ -624,10 +625,13 @@ model PosMenuCategory {
   organizationId String
   name           String
   sortOrder      Int      @default(0)
+  // Where this category's KOTs go (Kitchen, Bar, …). Items may override.
+  stationId      String?
   createdAt      DateTime @default(now())
 
   organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   items        PosMenuItem[]
+  station      PosStation?   @relation(fields: [stationId], references: [id], onDelete: SetNull)
 
   @@unique([organizationId, name])
   @@index([organizationId])
@@ -647,11 +651,14 @@ model PosMenuItem {
   // Item-level GST % (restaurants: usually 5). Null → org default rate.
   gstRatePercent Decimal? @db.Decimal(5, 2)
   hsnSac         String?
+  // KOT station override; null → the category's station.
+  stationId      String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
   organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   category     PosMenuCategory         @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  station      PosStation?             @relation(fields: [stationId], references: [id], onDelete: SetNull)
   orderItems   PosOrderItem[]
   recipe       Recipe?
   variants     PosMenuItemVariant[]
@@ -729,6 +736,26 @@ model PosMenuItemAddonGroup {
 
   @@id([menuItemId, groupId])
   @@map("pos_menu_item_addon_groups")
+}
+
+// A KOT destination — Kitchen, Bar, Tandoor… — with the network printer its
+// tickets go to. Categories (and optionally items) are routed to stations.
+model PosStation {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  printerId      String?
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  printer      PrinterDevice?    @relation(fields: [printerId], references: [id], onDelete: SetNull)
+  categories   PosMenuCategory[]
+  items        PosMenuItem[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("pos_stations")
 }
 
 // A billing counter/terminal. Each device issues bills in its own number
@@ -1818,6 +1845,7 @@ model PrinterDevice {
   updatedAt      DateTime    @updatedAt
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  stations     PosStation[]
 
   @@index([organizationId])
   @@map("printer_devices")
