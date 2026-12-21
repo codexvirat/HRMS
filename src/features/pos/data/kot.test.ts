@@ -19,6 +19,7 @@ const item = (id: string, name: string, price: number, categoryId: string): Snap
   shortCode: null,
   price,
   gstRatePercent: 5,
+  stationId: null,
   variants: [],
   addonGroups: [],
 });

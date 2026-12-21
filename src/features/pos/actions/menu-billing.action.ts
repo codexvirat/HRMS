@@ -43,6 +43,7 @@ export async function updateMenuItemBilling(
     hsnSac: formData.get('hsnSac') ?? '',
     variants: zipRows(formData.getAll('variantName'), formData.getAll('variantPrice')),
     addonGroupIds: formData.getAll('addonGroupId').map(String),
+    stationId: formData.get('stationId') ?? '',
   });
   if (!parsed.success) {
     return {
@@ -59,6 +60,12 @@ export async function updateMenuItemBilling(
   if (groups !== data.addonGroupIds.length) {
     return { success: false, error: 'One of the add-on groups no longer exists.' };
   }
+  if (
+    data.stationId &&
+    !(await prisma.posStation.findFirst({ where: { id: data.stationId, organizationId } }))
+  ) {
+    return { success: false, error: 'Station not found.' };
+  }
 
   try {
     await prisma.$transaction([
@@ -68,6 +75,7 @@ export async function updateMenuItemBilling(
           shortCode: data.shortCode || null,
           gstRatePercent: data.gstRatePercent,
           hsnSac: data.hsnSac || null,
+          stationId: data.stationId,
         },
       }),
       prisma.posMenuItemVariant.deleteMany({ where: { menuItemId } }),

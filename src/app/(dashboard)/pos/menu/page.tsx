@@ -13,12 +13,16 @@ import { AvailabilityToggle } from '@/features/pos/components/availability-toggl
 import { MenuCategoryFormDialog } from '@/features/pos/components/menu-category-form-dialog';
 import { MenuItemFormDialog } from '@/features/pos/components/menu-item-form-dialog';
 import { QrMenuCard } from '@/features/pos/components/qr-menu-card';
-import { getAddonGroups, getMenuCategoriesWithItems } from '@/features/pos/data/menu';
+import { getAddonGroups, getMenuCategoriesWithItems, getStations } from '@/features/pos/data/menu';
+import { getPrinterDevices } from '@/features/integrations/data/printer-devices';
+import { deleteStation } from '@/features/pos/actions/station.action';
+import { CategoryStationSelect } from '@/features/pos/components/category-station-select';
+import { StationFormDialog } from '@/features/pos/components/station-form-dialog';
 import { siteConfig } from '@/config/site';
 
 export default async function MenuPage() {
   const organizationId = await requireActiveOrganizationId();
-  const [categories, organization, addonGroups, org] = await Promise.all([
+  const [categories, organization, addonGroups, org, stations, printers] = await Promise.all([
     getMenuCategoriesWithItems(organizationId),
     prisma.organization.findUniqueOrThrow({
       where: { id: organizationId },
@@ -26,7 +30,16 @@ export default async function MenuPage() {
     }),
     getAddonGroups(organizationId),
     getOrganization(organizationId),
+    getStations(organizationId),
+    getPrinterDevices(organizationId),
   ]);
+  const stationOptions = stations.map((st) => ({ id: st.id, name: st.name }));
+  const printerOptions = printers.map((p) => ({
+    id: p.id,
+    name: p.name,
+    ipAddress: p.ipAddress,
+    type: p.type,
+  }));
   const defaultGst = parseOrgSettings(org.settings).defaultGstRatePercent ?? 0;
   const groupOptions = addonGroups.map((g) => ({
     id: g.id,
@@ -57,7 +70,15 @@ export default async function MenuPage() {
           {categories.map((category) => (
             <Card key={category.id}>
               <CardHeader className="flex flex-row items-center justify-between">
-                <CardTitle>{category.name}</CardTitle>
+                <CardTitle className="flex items-center gap-3">
+                  {category.name}
+                  <CategoryStationSelect
+                    categoryId={category.id}
+                    categoryName={category.name}
+                    stationId={category.stationId}
+                    stations={stationOptions}
+                  />
+                </CardTitle>
                 {category.items.length === 0 && (
                   <DeleteButton
                     action={deleteMenuCategory.bind(null, category.id)}
@@ -124,8 +145,10 @@ export default async function MenuPage() {
                                 price: Number(v.price),
                               })),
                               addonGroupIds: item.addonGroups.map((g) => g.groupId),
+                              stationId: item.stationId,
                             }}
                             addonGroups={groupOptions}
+                            stations={stationOptions}
                             defaultGstRatePercent={defaultGst}
                           />
                           <AvailabilityToggle menuItemId={item.id} isAvailable={item.isAvailable} />
@@ -143,6 +166,46 @@ export default async function MenuPage() {
           ))}
         </div>
       )}
+
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <CardTitle>KOT stations</CardTitle>
+          <StationFormDialog printers={printerOptions} />
+        </CardHeader>
+        <CardContent>
+          {stations.length === 0 ? (
+            <p className="text-muted-foreground text-sm">
+              No stations yet. Add e.g. &quot;Kitchen&quot; and &quot;Bar&quot; with their printers,
+              then pick each category&apos;s station above. KOTs print per station from Billing.
+            </p>
+          ) : (
+            <ul className="grid gap-2">
+              {stations.map((st) => (
+                <li key={st.id} className="flex items-center justify-between text-sm">
+                  <span>
+                    <span className="font-medium">{st.name}</span>{' '}
+                    <span className="text-muted-foreground text-xs">
+                      {st.printer
+                        ? `${st.printer.name} · ${st.printer.ipAddress}${st.printer.isActive ? '' : ' (disabled)'}`
+                        : 'no printer — prints from the browser'}
+                    </span>
+                  </span>
+                  <span className="flex gap-2">
+                    <StationFormDialog
+                      station={{ id: st.id, name: st.name, printerId: st.printerId }}
+                      printers={printerOptions}
+                    />
+                    <DeleteButton
+                      action={deleteStation.bind(null, st.id)}
+                      confirmMessage={`Delete station "${st.name}"? Its categories will have no station.`}
+                    />
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">

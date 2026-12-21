@@ -40,6 +40,12 @@ export const menuItemBillingSchema = z.object({
   hsnSac: hsnSacSchema,
   variants: variantRowsSchema,
   addonGroupIds: z.array(z.string().min(1)).max(20),
+  /** '' = follow the category's station. */
+  stationId: z
+    .string()
+    .trim()
+    .default('')
+    .transform((v) => v || null),
 });
 
 export const addonGroupSchema = z

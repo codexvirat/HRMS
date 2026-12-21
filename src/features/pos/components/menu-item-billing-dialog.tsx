@@ -39,8 +39,10 @@ export interface MenuItemBillingProps {
     hsnSac: string | null;
     variants: { name: string; price: number }[];
     addonGroupIds: string[];
+    stationId: string | null;
   };
   addonGroups: { id: string; name: string; addonCount: number }[];
+  stations: { id: string; name: string }[];
   defaultGstRatePercent: number;
 }
 
@@ -50,6 +52,7 @@ const selectClass =
 export function MenuItemBillingDialog({
   item,
   addonGroups,
+  stations,
   defaultGstRatePercent,
 }: MenuItemBillingProps) {
   const [open, setOpen] = useState(false);
@@ -186,6 +189,23 @@ export function MenuItemBillingDialog({
             >
               Add variant
             </Button>
+          </div>
+
+          <div className="grid gap-1.5">
+            <Label htmlFor={`station-${item.id}`}>KOT station</Label>
+            <select
+              id={`station-${item.id}`}
+              name="stationId"
+              defaultValue={item.stationId ?? ''}
+              className={selectClass}
+            >
+              <option value="">Same as category</option>
+              {stations.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.name}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="grid gap-2">

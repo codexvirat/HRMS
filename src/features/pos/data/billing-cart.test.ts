@@ -19,6 +19,7 @@ const paneer: SnapshotItem = {
   shortCode: 'PBM',
   price: 280,
   gstRatePercent: 5,
+  stationId: null,
   variants: [
     { id: 'half', name: 'Half', price: 180 },
     { id: 'full', name: 'Full', price: 280 },
@@ -44,6 +45,7 @@ const lassi: SnapshotItem = {
   shortCode: 'LS',
   price: 80,
   gstRatePercent: 18,
+  stationId: null,
   variants: [],
   addonGroups: [],
 };

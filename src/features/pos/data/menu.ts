@@ -16,6 +16,14 @@ export function getMenuCategoriesWithItems(organizationId: string) {
   });
 }
 
+export function getStations(organizationId: string) {
+  return prisma.posStation.findMany({
+    where: { organizationId },
+    orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+    include: { printer: { select: { name: true, ipAddress: true, isActive: true } } },
+  });
+}
+
 export function getAddonGroups(organizationId: string) {
   return prisma.posAddonGroup.findMany({
     where: { organizationId },

@@ -3,6 +3,7 @@ import { getOrganization, parseOrgSettings } from '@/features/admin/data/org-set
 
 import { financialYearLabel, parseBillNumber } from './bill-math';
 import { canCancelBills } from './bill-permissions';
+import type { KotPrinter, KotStation } from './kot';
 
 export interface SnapshotAddon {
   id: string;
@@ -25,6 +26,8 @@ export interface SnapshotItem {
   shortCode: string | null;
   price: number;
   gstRatePercent: number;
+  /** KOT station: the item's override, else its category's; null = unrouted. */
+  stationId: string | null;
   variants: { id: string; name: string; price: number }[];
   addonGroups: SnapshotAddonGroup[];
 }
@@ -44,6 +47,9 @@ export interface BillingSnapshot {
   permissions: { canCancelBills: boolean };
   categories: { id: string; name: string }[];
   items: SnapshotItem[];
+  stations: KotStation[];
+  /** Active RECEIPT printer for silent bill printing through the print bridge. */
+  receiptPrinter: KotPrinter | null;
 }
 
 /**
@@ -59,12 +65,12 @@ export async function getBillingSnapshot(
   deviceId?: string | null,
   role?: string | null,
 ): Promise<BillingSnapshot> {
-  const [organization, categories, items, device] = await Promise.all([
+  const [organization, categories, items, device, stations, receiptPrinter] = await Promise.all([
     getOrganization(organizationId),
     prisma.posMenuCategory.findMany({
       where: { organizationId },
       orderBy: { sortOrder: 'asc' },
-      select: { id: true, name: true },
+      select: { id: true, name: true, stationId: true },
     }),
     prisma.posMenuItem.findMany({
       where: { organizationId, isAvailable: true },
@@ -88,7 +94,20 @@ export async function getBillingSnapshot(
     deviceId
       ? prisma.posBillingDevice.findFirst({ where: { id: deviceId, organizationId } })
       : Promise.resolve(null),
+    prisma.posStation.findMany({
+      where: { organizationId },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      include: { printer: true },
+    }),
+    prisma.printerDevice.findFirst({
+      where: { organizationId, type: 'RECEIPT', isActive: true },
+      orderBy: { name: 'asc' },
+    }),
   ]);
+  const categoryStation = new Map(categories.map((c) => [c.id, c.stationId]));
+  const asPrinter = (
+    p: { name: string; ipAddress: string; port: number; isActive: boolean } | null,
+  ) => (p && p.isActive ? { name: p.name, ipAddress: p.ipAddress, port: p.port } : null);
 
   const settings = parseOrgSettings(organization.settings);
   const defaultGst = settings.defaultGstRatePercent ?? 0;
@@ -130,7 +149,9 @@ export async function getBillingSnapshot(
       ? { id: device.id, code: device.code, name: device.name, lastSequence, fyLabel, lastCloseAt }
       : null,
     permissions: { canCancelBills: canCancelBills(role) },
-    categories,
+    categories: categories.map((c) => ({ id: c.id, name: c.name })),
+    stations: stations.map((s) => ({ id: s.id, name: s.name, printer: asPrinter(s.printer) })),
+    receiptPrinter: asPrinter(receiptPrinter),
     items: items.map((item) => ({
       id: item.id,
       categoryId: item.categoryId,
@@ -138,6 +159,7 @@ export async function getBillingSnapshot(
       shortCode: item.shortCode,
       price: Number(item.price),
       gstRatePercent: item.gstRatePercent != null ? Number(item.gstRatePercent) : defaultGst,
+      stationId: item.stationId ?? categoryStation.get(item.categoryId) ?? null,
       variants: item.variants.map((v) => ({ id: v.id, name: v.name, price: Number(v.price) })),
       addonGroups: item.addonGroups
         .map(({ group }) => ({
