@@ -77,3 +77,33 @@ export async function getActiveOrganizationIdForApi(): Promise<string | null> {
   });
   return membership?.organizationId ?? null;
 }
+
+export interface ApiSession {
+  organizationId: string;
+  userId: string;
+  userName: string;
+  /** Member.role in the active organization, e.g. "owner" | "admin" | "manager" | "staff". */
+  role: string;
+}
+
+/** Like getActiveOrganizationIdForApi, plus who is calling and their org role. */
+export async function getApiSession(): Promise<ApiSession | null> {
+  const session = await getCurrentSession();
+  if (!session) return null;
+  const sessionOrgId = (session.session as { activeOrganizationId?: string | null })
+    .activeOrganizationId;
+  const membership = await prisma.member.findFirst({
+    where: {
+      userId: session.user.id,
+      ...(sessionOrgId ? { organizationId: sessionOrgId } : {}),
+    },
+    orderBy: { createdAt: 'asc' },
+  });
+  if (!membership) return null;
+  return {
+    organizationId: membership.organizationId,
+    userId: session.user.id,
+    userName: session.user.name || session.user.email,
+    role: membership.role,
+  };
+}

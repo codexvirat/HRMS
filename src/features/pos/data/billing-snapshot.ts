@@ -2,6 +2,7 @@ import { prisma } from '@/core/infrastructure/db/prisma';
 import { getOrganization, parseOrgSettings } from '@/features/admin/data/org-settings';
 
 import { financialYearLabel, parseBillNumber } from './bill-math';
+import { canCancelBills } from './bill-permissions';
 
 export interface SnapshotAddon {
   id: string;
@@ -31,7 +32,16 @@ export interface SnapshotItem {
 export interface BillingSnapshot {
   generatedAt: string;
   organization: { name: string; gstin: string | null; timeZone: string; currency: string };
-  device: { id: string; code: string; name: string; lastSequence: number; fyLabel: string } | null;
+  device: {
+    id: string;
+    code: string;
+    name: string;
+    lastSequence: number;
+    fyLabel: string;
+    /** Last day-end close synced for this counter (bills before it can't be cancelled). */
+    lastCloseAt: string | null;
+  } | null;
+  permissions: { canCancelBills: boolean };
   categories: { id: string; name: string }[];
   items: SnapshotItem[];
 }
@@ -47,6 +57,7 @@ export interface BillingSnapshot {
 export async function getBillingSnapshot(
   organizationId: string,
   deviceId?: string | null,
+  role?: string | null,
 ): Promise<BillingSnapshot> {
   const [organization, categories, items, device] = await Promise.all([
     getOrganization(organizationId),
@@ -85,7 +96,14 @@ export async function getBillingSnapshot(
   const fyLabel = financialYearLabel(new Date(), timeZone);
 
   let lastSequence = 0;
+  let lastCloseAt: string | null = null;
   if (device) {
+    const lastClose = await prisma.posShiftClose.findFirst({
+      where: { organizationId, deviceId: device.id },
+      orderBy: { closedAt: 'desc' },
+      select: { closedAt: true },
+    });
+    lastCloseAt = lastClose?.closedAt.toISOString() ?? null;
     const bills = await prisma.posOrder.findMany({
       where: {
         organizationId,
@@ -109,8 +127,9 @@ export async function getBillingSnapshot(
       currency: settings.currency || 'INR',
     },
     device: device
-      ? { id: device.id, code: device.code, name: device.name, lastSequence, fyLabel }
+      ? { id: device.id, code: device.code, name: device.name, lastSequence, fyLabel, lastCloseAt }
       : null,
+    permissions: { canCancelBills: canCancelBills(role) },
     categories,
     items: items.map((item) => ({
       id: item.id,

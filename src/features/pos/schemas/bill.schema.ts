@@ -72,3 +72,35 @@ export type BillLineSyncInput = z.infer<typeof billLineSchema>;
 export const registerDeviceSchema = z.object({
   name: z.string().trim().min(1, 'Name is required').max(60),
 });
+
+export const cancelBillSchema = z.object({
+  reason: z.string().trim().min(3, 'Give a reason (at least 3 characters)').max(200),
+  cancelledAt: z.string().datetime({ offset: true }),
+});
+
+export type CancelBillInput = z.infer<typeof cancelBillSchema>;
+
+const amount = z.number().finite().min(-10_000_000).max(10_000_000);
+
+/** A counter's day-end close, computed on the device (see summarizeShift). */
+export const shiftCloseSchema = z.object({
+  clientId: z.string().uuid(),
+  deviceId: z.string().min(1),
+  openedAt: z.string().datetime({ offset: true }),
+  closedAt: z.string().datetime({ offset: true }),
+  openingCash: money,
+  countedCash: money,
+  expectedCash: amount,
+  variance: amount,
+  billCount: z.number().int().min(0).max(100_000),
+  cancelledCount: z.number().int().min(0).max(100_000),
+  grossSales: money,
+  discountTotal: money,
+  taxTotal: money,
+  paymentsByMethod: z.partialRecord(z.enum(['CASH', 'CARD', 'UPI', 'OTHER']), money),
+  firstBillNumber: z.string().max(16).nullable(),
+  lastBillNumber: z.string().max(16).nullable(),
+  note: z.string().trim().max(500).nullable().optional(),
+});
+
+export type ShiftCloseInput = z.infer<typeof shiftCloseSchema>;

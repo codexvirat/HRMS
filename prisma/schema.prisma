@@ -1278,6 +1278,7 @@ enum JournalSourceType {
   POS_PAYMENT
   EXPENSE
   CREDIT_NOTE
+  POS_CANCEL // reversal of a cancelled POS bill's sale entry
 }
 
 // One posted accounting transaction. Every entry must balance (enforced in

@@ -11,6 +11,7 @@ const links = [
   { href: '/pos/kitchen', label: 'Kitchen' },
   { href: '/pos/tables', label: 'Tables' },
   { href: '/pos/menu', label: 'Menu' },
+  { href: '/pos/day-end', label: 'Day-end' },
 ];
 
 export function PosSubnav() {
