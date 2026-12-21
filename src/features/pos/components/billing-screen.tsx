@@ -27,6 +27,15 @@ import {
   getSnapshot,
   billsSince,
   cancelLocalBill,
+  deleteRunningOrder,
+  getPrintSettings,
+  listRunningOrders,
+  nextKotNumber,
+  saveRunningOrder,
+  setPrintSettings,
+  DEFAULT_PRINT_SETTINGS,
+  type PrintSettings,
+  type RunningOrder,
   getLastCloseAt,
   issueBill,
   issueBills,
@@ -44,7 +53,20 @@ import {
   type ShiftBill,
   type ShiftSummary,
 } from '../data/billing-split';
-import { BillReceipt, PrintArea, ShiftReceipt } from './bill-receipt';
+import {
+  buildBillReceiptBytes,
+  buildKotBytes,
+  buildKots,
+  markAllSent,
+  type Kot,
+  type KotHeader,
+  type KotStation,
+  type SentMap,
+} from '../data/kot';
+import { zonedToday } from '../data/zoned-day';
+import { bridgeHealth, bridgePrint } from '../offline/print-bridge-client';
+import { BillReceipt, KotSlip, PrintArea, ShiftReceipt } from './bill-receipt';
+import { BillingPrintSettingsDialog } from './billing-print-settings-dialog';
 import { BillingCancelDialog } from './billing-cancel-dialog';
 import { BillingDayEndDialog } from './billing-day-end-dialog';
 import { BillingSplitDialog, type SplitResult } from './billing-split-dialog';
@@ -55,8 +77,10 @@ type OrderType = BillDraft['type'];
 
 const SYNC_INTERVAL_MS = 60_000;
 
+type KotJob = { kot: Kot; header: KotHeader };
+
 type PrintJob =
-  | { type: 'bills'; bills: LocalBill[] }
+  | { type: 'bills'; bills: LocalBill[]; kots?: KotJob[] }
   | {
       type: 'shift';
       deviceLabel: string;
@@ -154,6 +178,11 @@ export function BillingScreen() {
   const [dayEnd, setDayEnd] = useState<{ bills: ShiftBill[]; openedAt: string } | null>(null);
   const [lastCloseAt, setLastCloseAt] = useState<string | null>(null);
   const [printing, setPrinting] = useState<PrintJob | null>(null);
+  const [printSettings, setPrintSettingsState] = useState<PrintSettings>(DEFAULT_PRINT_SETTINGS);
+  const [showPrintSettings, setShowPrintSettings] = useState(false);
+  const [runningOrders, setRunningOrders] = useState<RunningOrder[]>([]);
+  const [activeOrder, setActiveOrder] = useState<RunningOrder | null>(null);
+  const [sent, setSent] = useState<SentMap>({});
   const searchRef = useRef<HTMLInputElement>(null);
 
   const money = useMemo(() => {
@@ -166,6 +195,12 @@ export function BillingScreen() {
   }, [snapshot?.organization.currency]);
 
   const reloadBills = useCallback(async () => setBills(await listBills(30)), []);
+  const reloadRunning = useCallback(async () => setRunningOrders(await listRunningOrders()), []);
+
+  useEffect(() => {
+    void getPrintSettings().then(setPrintSettingsState);
+    void reloadRunning();
+  }, [reloadRunning]);
 
   useEffect(() => {
     void getLastCloseAt(snapshot?.device?.lastCloseAt).then(setLastCloseAt);
@@ -266,7 +301,146 @@ export function BillingScreen() {
     setPayment('CASH');
     setSplitPay(false);
     setPayRows([]);
+    setActiveOrder(null);
+    setSent({});
     searchRef.current?.focus();
+  }
+
+  // --- KOT + printing ------------------------------------------------------
+
+  function resolveStation(menuItemId: string): KotStation | null {
+    const stationId = snapshot?.items.find((i) => i.id === menuItemId)?.stationId;
+    return snapshot?.stations?.find((s) => s.id === stationId) ?? null;
+  }
+
+  async function kotJobs(kots: Kot[], billNumber?: string): Promise<KotJob[]> {
+    if (kots.length === 0 || !snapshot || !device) return [];
+    const tz = snapshot.organization.timeZone;
+    const kotNumber = await nextKotNumber(zonedToday(tz));
+    const at = new Date();
+    return kots.map((kot) => ({
+      kot,
+      header: {
+        kotNumber,
+        orderType,
+        tableLabel: orderType === 'DINE_IN' ? tableLabel || null : null,
+        counter: device.code,
+        at,
+        timeZone: tz,
+        billNumber: billNumber ?? null,
+      },
+    }));
+  }
+
+  /**
+   * Sends KOTs to their station printers and bills to the receipt printer
+   * through the local print bridge; anything without a printer, or that
+   * fails, prints through the browser dialog instead.
+   */
+  async function dispatchPrints(kots: KotJob[], billsToPrint: LocalBill[]) {
+    if (!snapshot || (kots.length === 0 && billsToPrint.length === 0)) return;
+    const url = printSettings.bridgeUrl;
+    const receiptPrinter = printSettings.silentReceipt ? snapshot.receiptPrinter : null;
+    const wantsBridge =
+      Boolean(url) &&
+      (kots.some((k) => k.kot.station.printer) || (billsToPrint.length > 0 && receiptPrinter));
+    const bridgeUp = wantsBridge ? (await bridgeHealth(url)).ok : false;
+
+    const fallbackKots: KotJob[] = [];
+    const fallbackBills: LocalBill[] = [];
+    const sentTo: string[] = [];
+    for (const job of kots) {
+      const printer = job.kot.station.printer;
+      if (bridgeUp && printer) {
+        const r = await bridgePrint(url, printer, buildKotBytes(job.kot, job.header));
+        if (r.ok) {
+          sentTo.push(job.kot.station.name);
+          continue;
+        }
+        toast.error(`${job.kot.station.name} printer: ${r.error}`);
+      }
+      fallbackKots.push(job);
+    }
+    for (const bill of billsToPrint) {
+      if (bridgeUp && receiptPrinter) {
+        const r = await bridgePrint(
+          url,
+          receiptPrinter,
+          buildBillReceiptBytes(bill.payload, snapshot.organization, bill.cancel?.reason),
+        );
+        if (r.ok) continue;
+        toast.error(`Receipt printer: ${r.error}`);
+      }
+      fallbackBills.push(bill);
+    }
+    if (sentTo.length > 0) toast.success(`KOT sent to ${sentTo.join(', ')}`);
+    if (wantsBridge && !bridgeUp) {
+      toast.message('Print bridge not running — printing from the browser instead.');
+    }
+    if (fallbackKots.length > 0 || fallbackBills.length > 0) {
+      setPrinting({ type: 'bills', bills: fallbackBills, kots: fallbackKots });
+    }
+  }
+
+  /** KOT / Hold: send new items to the kitchen and park the order (table / token). */
+  async function sendKotAndHold() {
+    if (!snapshot || cart.length === 0 || busy) return;
+    setBusy(true);
+    try {
+      const kots = buildKots(cart, sent, resolveStation);
+      if (kots.length === 0) toast.message('Nothing new to send to the kitchen.');
+      else await dispatchPrints(await kotJobs(kots), []);
+      const now = new Date().toISOString();
+      const label =
+        activeOrder?.label ??
+        (orderType === 'DINE_IN' && tableLabel
+          ? `Table ${tableLabel}`
+          : `Token ${runningOrders.length + 1}`);
+      await saveRunningOrder({
+        id: activeOrder?.id ?? crypto.randomUUID(),
+        label,
+        orderType,
+        tableLabel,
+        customerName,
+        customerPhone,
+        cart,
+        sent: markAllSent(cart),
+        createdAt: activeOrder?.createdAt ?? now,
+        updatedAt: now,
+      });
+      toast.success(`${label} on hold.`);
+      resetBill();
+      await reloadRunning();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function resumeOrder(order: RunningOrder) {
+    if (cart.length > 0 && activeOrder?.id !== order.id) {
+      toast.error('Hold (KOT) or clear the current bill first.');
+      return;
+    }
+    setActiveOrder(order);
+    setCart(order.cart);
+    setSent(order.sent);
+    setOrderType(order.orderType);
+    setTableLabel(order.tableLabel);
+    setCustomerName(order.customerName);
+    setCustomerPhone(order.customerPhone);
+    searchRef.current?.focus();
+  }
+
+  /** Drops a held order; items already sent get a CANCEL KOT. */
+  async function discardOrder() {
+    if (!activeOrder) return;
+    if (!window.confirm(`Discard ${activeOrder.label}? Items already sent will get a CANCEL KOT.`))
+      return;
+    const kots = buildKots([], activeOrder.sent, resolveStation);
+    await dispatchPrints(await kotJobs(kots), []);
+    await deleteRunningOrder(activeOrder.id);
+    resetBill();
+    await reloadRunning();
   }
 
   async function saveSplit(result: SplitResult) {
@@ -297,10 +471,13 @@ export function BillingScreen() {
         ),
       );
       toast.success(`Saved ${issued.length} bills: ${issued.map((b) => b.billNumber).join(', ')}`);
+      const kots = printSettings.autoKot ? buildKots(cart, sent, resolveStation) : [];
+      const jobs = await kotJobs(kots);
+      if (activeOrder) await deleteRunningOrder(activeOrder.id);
       setShowSplit(false);
       resetBill();
-      await reloadBills();
-      setPrinting({ type: 'bills', bills: issued });
+      await Promise.all([reloadBills(), reloadRunning()]);
+      await dispatchPrints(jobs, issued);
       if (online) void sync();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not save the bills.');
@@ -411,9 +588,12 @@ export function BillingScreen() {
           }).payload,
       );
       toast.success(`Bill ${bill.billNumber} saved · ${money(bill.payload.totals.total)}`);
+      const kots = printSettings.autoKot ? buildKots(cart, sent, resolveStation) : [];
+      const jobs = await kotJobs(kots, bill.billNumber);
+      if (activeOrder) await deleteRunningOrder(activeOrder.id);
       resetBill();
-      await reloadBills();
-      if (print) setPrinting({ type: 'bills', bills: [bill] });
+      await Promise.all([reloadBills(), reloadRunning()]);
+      await dispatchPrints(jobs, print ? [bill] : []);
       if (online) void sync();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not save the bill.');
@@ -425,7 +605,10 @@ export function BillingScreen() {
   // Keyboard: "/" focuses search, F9 or Ctrl+Enter saves & prints.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'F9' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+      if (e.key === 'F8') {
+        e.preventDefault();
+        void sendKotAndHold();
+      } else if (e.key === 'F9' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
         e.preventDefault();
         void saveBill(true);
       } else if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') {
@@ -529,6 +712,9 @@ export function BillingScreen() {
           >
             Refresh menu
           </Button>
+          <Button variant="outline" size="sm" onClick={() => setShowPrintSettings(true)}>
+            Printing
+          </Button>
           <Button variant="outline" size="sm" onClick={() => void openDayEnd()}>
             Day-end close
           </Button>
@@ -538,6 +724,21 @@ export function BillingScreen() {
       <div className="grid gap-4 lg:grid-cols-[1fr_400px]">
         {/* Menu */}
         <div className="grid content-start gap-3">
+          {runningOrders.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1" aria-label="Running orders">
+              <span className="text-muted-foreground mr-1 text-xs">Running:</span>
+              {runningOrders.map((o) => (
+                <Button
+                  key={o.id}
+                  size="sm"
+                  variant={activeOrder?.id === o.id ? 'default' : 'outline'}
+                  onClick={() => resumeOrder(o)}
+                >
+                  {o.label} · {money(cartTotals(o.cart, null).total)}
+                </Button>
+              ))}
+            </div>
+          )}
           <Input
             ref={searchRef}
             autoFocus
@@ -839,6 +1040,21 @@ export function BillingScreen() {
             </div>
           )}
 
+          {activeOrder && (
+            <div className="flex items-center justify-between text-sm">
+              <Badge variant="secondary">Running · {activeOrder.label}</Badge>
+              <Button variant="ghost" size="sm" onClick={() => void discardOrder()}>
+                Discard order
+              </Button>
+            </div>
+          )}
+          <Button
+            variant="secondary"
+            onClick={() => void sendKotAndHold()}
+            disabled={busy || cart.length === 0}
+          >
+            KOT / Hold (F8)
+          </Button>
           <div className="grid grid-cols-2 gap-2">
             <Button
               variant="outline"
@@ -982,18 +1198,37 @@ export function BillingScreen() {
           onConfirm={(summary, note) => void confirmDayEnd(summary, note)}
         />
       )}
+      {showPrintSettings && (
+        <BillingPrintSettingsDialog
+          settings={printSettings}
+          stations={snapshot.stations ?? []}
+          receiptPrinter={snapshot.receiptPrinter ?? null}
+          onClose={() => setShowPrintSettings(false)}
+          onSave={(next) => {
+            setPrintSettingsState(next);
+            void setPrintSettings(next);
+            setShowPrintSettings(false);
+            toast.success('Printing settings saved for this counter.');
+          }}
+        />
+      )}
       {printing && (
         <PrintArea>
           {printing.type === 'bills' ? (
-            printing.bills.map((bill) => (
-              <BillReceipt
-                key={bill.clientId}
-                bill={bill.payload}
-                organization={snapshot.organization}
-                money={money}
-                cancelReason={bill.cancel?.reason}
-              />
-            ))
+            <>
+              {(printing.kots ?? []).map((job, i) => (
+                <KotSlip key={`kot-${i}`} kot={job.kot} header={job.header} />
+              ))}
+              {printing.bills.map((bill) => (
+                <BillReceipt
+                  key={bill.clientId}
+                  bill={bill.payload}
+                  organization={snapshot.organization}
+                  money={money}
+                  cancelReason={bill.cancel?.reason}
+                />
+              ))}
+            </>
           ) : (
             <ShiftReceipt
               organization={snapshot.organization}

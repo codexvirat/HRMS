@@ -4,6 +4,7 @@ import { computeBill } from '../data/bill-math';
 import type { BillingSnapshot } from '../data/billing-snapshot';
 import type { BillSyncInput } from '../schemas/bill.schema';
 import type { ShiftSummary } from '../data/billing-split';
+import type { Kot, KotHeader } from '../data/kot';
 
 const TYPE_LABEL = { DINE_IN: 'Dine-in', TAKEAWAY: 'Takeaway', DELIVERY: 'Delivery' } as const;
 
@@ -199,6 +200,46 @@ export function ShiftReceipt({
       {summary.variance != null &&
         row('Variance', `${summary.variance > 0 ? '+' : ''}${money(summary.variance)}`)}
       {note && <div className="muted">Note: {note}</div>}
+    </div>
+  );
+}
+
+/** Browser-printed KOT (fallback when the print bridge/printer isn't available). */
+export function KotSlip({ kot, header }: { kot: Kot; header: KotHeader }) {
+  const time = new Intl.DateTimeFormat('en-IN', {
+    timeZone: header.timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(header.at);
+  return (
+    <div className="receipt-page">
+      <div className="center">
+        <strong>
+          KOT #{header.kotNumber} · {kot.station.name.toUpperCase()}
+        </strong>
+        <div>
+          {header.orderType.replace('_', '-')}
+          {header.tableLabel ? ` · TABLE ${header.tableLabel}` : ''}
+        </div>
+      </div>
+      <div className="row muted">
+        <span>{header.counter}</span>
+        <span>{time}</span>
+      </div>
+      {header.billNumber && <div className="muted">Bill {header.billNumber}</div>}
+      <hr />
+      {kot.lines.map((line, i) => (
+        <div key={i} style={{ fontSize: '15px', fontWeight: 700 }}>
+          {line.quantity < 0 ? `CANCEL ${-line.quantity}` : line.quantity} × {line.name}
+          {line.variantName ? ` (${line.variantName})` : ''}
+          {line.addons.length > 0 && (
+            <div className="muted" style={{ fontWeight: 400 }}>
+              &nbsp;&nbsp;+ {line.addons.join(', ')}
+            </div>
+          )}
+        </div>
+      ))}
+      <hr />
     </div>
   );
 }

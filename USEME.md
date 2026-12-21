@@ -233,6 +233,26 @@ Stripe/Razorpay are connected (Section 9).
     cancellations, sales, GST, Cash/UPI/Card totals, the expected cash and whether the
     drawer is short or in excess; add a note to explain a difference. It prints and syncs
     like a bill.
+  - **KOT (kitchen / bar tickets):**
+    - Set up once in **POS → Menu → KOT stations**: e.g. "Kitchen" and "Bar", each with
+      its network printer (printers are added in **Integrations → Printers**). Then pick
+      each category's station (e.g. Drinks → Bar) with the "KOT" selector next to the
+      category name; a single item can override it in its Billing options.
+    - **KOT / Hold (F8)** sends the order to the kitchen and parks it as a **running
+      order** (shown as "Table T4" or "Token 2" above the menu). Tap it later to add
+      items; the next KOT prints **only the new items**, and items you reduce or remove
+      print as **CANCEL** lines so the kitchen doesn't cook them. **Discard order** sends
+      a CANCEL for everything already sent.
+    - When a bill is saved, any items not sent yet go to the kitchen automatically (turn
+      off in **Printing**). Quick-service counters can skip Hold and just bill.
+    - Each station's KOT goes to its own printer; KOT numbers restart at 1 every day.
+  - **Printing without dialogs, even offline:** run the small **print bridge** on each
+    counter computer (see `tools/print-bridge/README.md`; needs Node.js) and set its
+    address in **Billing → Printing** (default `http://127.0.0.1:9123`, click **Test
+    bridge**). KOTs then print straight to the station printers and bills to the
+    **Receipt** printer, with no print dialog and no internet needed. Without the bridge
+    — or if a printer doesn't answer — the same slips open in the browser's print
+    dialog instead, so nothing is lost.
 - **Day-end** — the manager's report for any day: every counter's sales (net, GST,
   discounts, Cash/UPI/Card), each counter's cash count with its variance, and every
   bill cancelled that day with the reason and who cancelled it.

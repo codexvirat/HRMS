@@ -14,13 +14,15 @@
  */
 import type { BillSyncInput, ShiftCloseInput } from '../schemas/bill.schema';
 import type { BillingSnapshot } from '../data/billing-snapshot';
-import { allocateSequence, type StoredSequence } from '../data/billing-cart';
+import { allocateSequence, type CartLine, type StoredSequence } from '../data/billing-cart';
+import type { SentMap } from '../data/kot';
 
 const DB_NAME = 'hrms-billing';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const META = 'meta';
 const BILLS = 'bills';
 const SHIFTS = 'shifts';
+const DRAFTS = 'drafts';
 
 export interface DeviceRegistration {
   id: string;
@@ -72,6 +74,9 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(SHIFTS)) {
         const shifts = db.createObjectStore(SHIFTS, { keyPath: 'clientId' });
         shifts.createIndex('status', 'status');
+      }
+      if (!db.objectStoreNames.contains(DRAFTS)) {
+        db.createObjectStore(DRAFTS, { keyPath: 'id' });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -278,3 +283,80 @@ export async function updateBill(clientId: string, patch: Partial<LocalBill>): P
   if (current) store.put({ ...current, ...patch });
   await done(tx);
 }
+
+// --- Running orders (held tables / tokens) --------------------------------
+
+/**
+ * An order sent to the kitchen but not billed yet (a dine-in table, or a
+ * takeaway token). `sent` records what each KOT already covered so later
+ * KOTs print only the change. Kept on this device until it is billed.
+ */
+export interface RunningOrder {
+  id: string;
+  label: string;
+  orderType: 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY';
+  tableLabel: string;
+  customerName: string;
+  customerPhone: string;
+  cart: CartLine[];
+  sent: SentMap;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export async function saveRunningOrder(order: RunningOrder): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(DRAFTS, 'readwrite');
+  tx.objectStore(DRAFTS).put(order);
+  await done(tx);
+}
+
+export async function listRunningOrders(): Promise<RunningOrder[]> {
+  const db = await openDb();
+  const all = (await promisify(
+    db.transaction(DRAFTS).objectStore(DRAFTS).getAll(),
+  )) as RunningOrder[];
+  return all.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+export async function deleteRunningOrder(id: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(DRAFTS, 'readwrite');
+  tx.objectStore(DRAFTS).delete(id);
+  await done(tx);
+}
+
+/** KOT numbers restart at 1 each day (in the org's time zone). */
+export async function nextKotNumber(day: string): Promise<number> {
+  const db = await openDb();
+  const tx = db.transaction(META, 'readwrite');
+  const meta = tx.objectStore(META);
+  const stored = (await promisify(meta.get('kotSeq'))) as { day: string; seq: number } | undefined;
+  const seq = stored?.day === day ? stored.seq + 1 : 1;
+  meta.put({ day, seq }, 'kotSeq');
+  await done(tx);
+  return seq;
+}
+
+// --- Printing settings (per counter) ---------------------------------------
+
+export interface PrintSettings {
+  /** Local print bridge (tools/print-bridge); '' disables it. */
+  bridgeUrl: string;
+  /** Print KOTs for unsent items when a bill is saved. */
+  autoKot: boolean;
+  /** Print bills on the RECEIPT printer through the bridge, without a dialog. */
+  silentReceipt: boolean;
+}
+
+export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
+  bridgeUrl: 'http://127.0.0.1:9123',
+  autoKot: true,
+  silentReceipt: true,
+};
+
+export async function getPrintSettings(): Promise<PrintSettings> {
+  return { ...DEFAULT_PRINT_SETTINGS, ...((await getMeta<PrintSettings>('printSettings')) ?? {}) };
+}
+
+export const setPrintSettings = (settings: PrintSettings) => setMeta('printSettings', settings);
