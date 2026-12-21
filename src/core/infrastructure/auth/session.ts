@@ -58,3 +58,22 @@ export async function requirePlatformAdmin(): Promise<Session> {
   }
   return session;
 }
+
+/**
+ * For JSON API routes called by client code (e.g. the offline billing
+ * sync): the active organization id, or null when there is no session —
+ * never a redirect, which a `fetch()` would silently follow to an HTML
+ * login page and mistake for success.
+ */
+export async function getActiveOrganizationIdForApi(): Promise<string | null> {
+  const session = await getCurrentSession();
+  if (!session) return null;
+  const sessionOrgId = (session.session as { activeOrganizationId?: string | null })
+    .activeOrganizationId;
+  if (sessionOrgId) return sessionOrgId;
+  const membership = await prisma.member.findFirst({
+    where: { userId: session.user.id },
+    orderBy: { createdAt: 'asc' },
+  });
+  return membership?.organizationId ?? null;
+}

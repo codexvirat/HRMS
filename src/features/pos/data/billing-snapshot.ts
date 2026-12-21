@@ -1,0 +1,146 @@
+import { prisma } from '@/core/infrastructure/db/prisma';
+import { getOrganization, parseOrgSettings } from '@/features/admin/data/org-settings';
+
+import { financialYearLabel, parseBillNumber } from './bill-math';
+
+export interface SnapshotAddon {
+  id: string;
+  name: string;
+  price: number;
+}
+
+export interface SnapshotAddonGroup {
+  id: string;
+  name: string;
+  minSelect: number;
+  maxSelect: number;
+  addons: SnapshotAddon[];
+}
+
+export interface SnapshotItem {
+  id: string;
+  categoryId: string;
+  name: string;
+  shortCode: string | null;
+  price: number;
+  gstRatePercent: number;
+  variants: { id: string; name: string; price: number }[];
+  addonGroups: SnapshotAddonGroup[];
+}
+
+export interface BillingSnapshot {
+  generatedAt: string;
+  organization: { name: string; gstin: string | null; timeZone: string };
+  device: { id: string; code: string; name: string; lastSequence: number; fyLabel: string } | null;
+  categories: { id: string; name: string }[];
+  items: SnapshotItem[];
+}
+
+/**
+ * Everything the billing screen needs to keep working offline: available
+ * menu items with resolved GST rate, variants and add-on groups, plus the
+ * org details printed on the bill. With a deviceId it also returns the
+ * highest bill sequence the server has seen for that device this financial
+ * year, so a device whose local storage was wiped resumes its series
+ * instead of reusing numbers.
+ */
+export async function getBillingSnapshot(
+  organizationId: string,
+  deviceId?: string | null,
+): Promise<BillingSnapshot> {
+  const [organization, categories, items, device] = await Promise.all([
+    getOrganization(organizationId),
+    prisma.posMenuCategory.findMany({
+      where: { organizationId },
+      orderBy: { sortOrder: 'asc' },
+      select: { id: true, name: true },
+    }),
+    prisma.posMenuItem.findMany({
+      where: { organizationId, isAvailable: true },
+      orderBy: { name: 'asc' },
+      include: {
+        variants: { orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] },
+        addonGroups: {
+          include: {
+            group: {
+              include: {
+                addons: {
+                  where: { isAvailable: true },
+                  orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+                },
+              },
+            },
+          },
+        },
+      },
+    }),
+    deviceId
+      ? prisma.posBillingDevice.findFirst({ where: { id: deviceId, organizationId } })
+      : Promise.resolve(null),
+  ]);
+
+  const settings = parseOrgSettings(organization.settings);
+  const defaultGst = settings.defaultGstRatePercent ?? 0;
+  const timeZone = settings.timezone || 'Asia/Kolkata';
+  const fyLabel = financialYearLabel(new Date(), timeZone);
+
+  let lastSequence = 0;
+  if (device) {
+    const bills = await prisma.posOrder.findMany({
+      where: {
+        organizationId,
+        deviceId: device.id,
+        billNumber: { startsWith: `${device.code}/${fyLabel}/` },
+      },
+      select: { billNumber: true },
+    });
+    for (const bill of bills) {
+      const parsed = bill.billNumber ? parseBillNumber(bill.billNumber) : null;
+      if (parsed && parsed.sequence > lastSequence) lastSequence = parsed.sequence;
+    }
+  }
+
+  return {
+    generatedAt: new Date().toISOString(),
+    organization: { name: organization.name, gstin: settings.gstin ?? null, timeZone },
+    device: device
+      ? { id: device.id, code: device.code, name: device.name, lastSequence, fyLabel }
+      : null,
+    categories,
+    items: items.map((item) => ({
+      id: item.id,
+      categoryId: item.categoryId,
+      name: item.name,
+      shortCode: item.shortCode,
+      price: Number(item.price),
+      gstRatePercent: item.gstRatePercent != null ? Number(item.gstRatePercent) : defaultGst,
+      variants: item.variants.map((v) => ({ id: v.id, name: v.name, price: Number(v.price) })),
+      addonGroups: item.addonGroups
+        .map(({ group }) => ({
+          id: group.id,
+          name: group.name,
+          minSelect: group.minSelect,
+          maxSelect: group.maxSelect,
+          addons: group.addons.map((a) => ({ id: a.id, name: a.name, price: Number(a.price) })),
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    })),
+  };
+}
+
+/** Next free device code: C1, C2, … */
+export async function registerBillingDevice(organizationId: string, name: string) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const count = await prisma.posBillingDevice.count({ where: { organizationId } });
+    const code = `C${count + 1 + attempt}`;
+    try {
+      return await prisma.posBillingDevice.create({
+        data: { organizationId, code, name },
+        select: { id: true, code: true, name: true },
+      });
+    } catch {
+      // Code taken by a concurrent registration — try the next one.
+    }
+  }
+  throw new Error('Could not allocate a device code.');
+}

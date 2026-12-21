@@ -92,7 +92,8 @@ export async function postPosSaleJournalEntry(
 
     await postJournalEntry({
       organizationId,
-      entryDate: new Date(),
+      // Offline bills sync late — book the sale on the day it was billed.
+      entryDate: order.billedAt ?? new Date(),
       description: `POS sale settled — order ${orderId}`,
       sourceType: 'POS_PAYMENT',
       sourceId: orderId,
