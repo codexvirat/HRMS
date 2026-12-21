@@ -24,6 +24,7 @@ import { Textarea } from '@/components/ui/textarea';
 
 import { createMenuItem } from '../actions/menu-item.action';
 import type { ActionResult } from '../actions/action-result';
+import { GST_RATES } from '../schemas/menu-billing.schema';
 
 const initialState: ActionResult | null = null;
 
@@ -76,6 +77,31 @@ export function MenuItemFormDialog({ categories }: { categories: { id: string; n
             {state?.fieldErrors?.price && (
               <p className="text-destructive text-xs">{state.fieldErrors.price[0]}</p>
             )}
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="mi-shortcode">Short code (optional)</Label>
+              <Input id="mi-shortcode" name="shortCode" placeholder="PBM" className="uppercase" />
+              {state?.fieldErrors?.shortCode && (
+                <p className="text-destructive text-xs">{state.fieldErrors.shortCode[0]}</p>
+              )}
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="mi-gst">GST %</Label>
+              <select
+                id="mi-gst"
+                name="gstRatePercent"
+                defaultValue=""
+                className="border-input dark:bg-input/30 h-8 w-full rounded-lg border bg-transparent px-2.5 text-sm"
+              >
+                <option value="">Org default</option>
+                {GST_RATES.map((r) => (
+                  <option key={r} value={r}>
+                    {r}%
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
           <div className="grid gap-1.5">
             <Label htmlFor="mi-description">Description</Label>

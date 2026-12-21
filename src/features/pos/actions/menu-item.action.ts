@@ -19,6 +19,8 @@ export async function createMenuItem(
     name: formData.get('name'),
     description: formData.get('description'),
     price: formData.get('price'),
+    shortCode: formData.get('shortCode') ?? '',
+    gstRatePercent: formData.get('gstRatePercent') ?? '',
   });
 
   if (!parsed.success) {
@@ -29,6 +31,20 @@ export async function createMenuItem(
     };
   }
 
+  if (parsed.data.shortCode) {
+    const taken = await prisma.posMenuItem.findFirst({
+      where: { organizationId, shortCode: parsed.data.shortCode },
+      select: { id: true },
+    });
+    if (taken) {
+      return {
+        success: false,
+        error: 'That short code is already used by another item.',
+        fieldErrors: { shortCode: ['Already used by another item.'] },
+      };
+    }
+  }
+
   await prisma.posMenuItem.create({
     data: {
       organizationId,
@@ -36,6 +52,8 @@ export async function createMenuItem(
       name: parsed.data.name,
       description: parsed.data.description || null,
       price: parsed.data.price,
+      shortCode: parsed.data.shortCode || null,
+      gstRatePercent: parsed.data.gstRatePercent,
     },
   });
 

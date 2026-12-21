@@ -4,7 +4,23 @@ export function getMenuCategoriesWithItems(organizationId: string) {
   return prisma.posMenuCategory.findMany({
     where: { organizationId },
     orderBy: { sortOrder: 'asc' },
-    include: { items: { orderBy: { name: 'asc' } } },
+    include: {
+      items: {
+        orderBy: { name: 'asc' },
+        include: {
+          variants: { orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] },
+          addonGroups: { select: { groupId: true } },
+        },
+      },
+    },
+  });
+}
+
+export function getAddonGroups(organizationId: string) {
+  return prisma.posAddonGroup.findMany({
+    where: { organizationId },
+    orderBy: { name: 'asc' },
+    include: { addons: { orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] } },
   });
 }
 
