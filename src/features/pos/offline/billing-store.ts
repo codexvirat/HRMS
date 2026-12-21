@@ -3,21 +3,24 @@
  * - `meta`:  the menu snapshot, this device's registration and its bill
  *            sequence counter;
  * - `bills`: every bill issued on this device (the local source of truth
- *            until synced, and afterwards for reprints).
+ *            until synced, and afterwards for reprints), incl. a pending
+ *            cancellation;
+ * - `shifts`: day-end closes made on this device, until synced.
  *
  * The bill number is allocated and the bill saved in ONE IndexedDB
  * transaction, so a crash or double-click can never reuse a number or
  * lose a printed bill. Never import from server code — `indexedDB` only
  * exists in the browser.
  */
-import type { BillSyncInput } from '../schemas/bill.schema';
+import type { BillSyncInput, ShiftCloseInput } from '../schemas/bill.schema';
 import type { BillingSnapshot } from '../data/billing-snapshot';
 import { allocateSequence, type StoredSequence } from '../data/billing-cart';
 
 const DB_NAME = 'hrms-billing';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const META = 'meta';
 const BILLS = 'bills';
+const SHIFTS = 'shifts';
 
 export interface DeviceRegistration {
   id: string;
@@ -26,6 +29,20 @@ export interface DeviceRegistration {
 }
 
 export type LocalBillStatus = 'PENDING' | 'SYNCED' | 'REJECTED';
+
+export interface LocalCancel {
+  reason: string;
+  cancelledAt: string;
+  status: LocalBillStatus;
+  error?: string;
+}
+
+export interface LocalShift {
+  clientId: string;
+  payload: ShiftCloseInput;
+  status: LocalBillStatus;
+  error?: string;
+}
 
 export interface LocalBill {
   clientId: string;
@@ -36,6 +53,7 @@ export interface LocalBill {
   error?: string;
   orderId?: string;
   syncedAt?: string;
+  cancel?: LocalCancel;
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -50,6 +68,10 @@ function openDb(): Promise<IDBDatabase> {
         const bills = db.createObjectStore(BILLS, { keyPath: 'clientId' });
         bills.createIndex('billedAt', 'billedAt');
         bills.createIndex('status', 'status');
+      }
+      if (!db.objectStoreNames.contains(SHIFTS)) {
+        const shifts = db.createObjectStore(SHIFTS, { keyPath: 'clientId' });
+        shifts.createIndex('status', 'status');
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -104,33 +126,124 @@ export async function saveSnapshot(snapshot: BillingSnapshot): Promise<void> {
 }
 
 /**
- * Allocates the next bill number and saves the bill built for it, in one
- * readwrite transaction over both stores.
+ * Allocates consecutive bill numbers and saves the bills built for them, in
+ * one readwrite transaction over both stores (a split order gets numbers
+ * with no gaps, or none at all if anything fails).
  */
-export async function issueBill(
+export async function issueBills(
   fyLabel: string,
-  build: (sequence: StoredSequence) => BillSyncInput,
-): Promise<LocalBill> {
+  builders: ((sequence: StoredSequence) => BillSyncInput)[],
+): Promise<LocalBill[]> {
   const db = await openDb();
   const tx = db.transaction([META, BILLS], 'readwrite');
   const meta = tx.objectStore(META);
+  const bills = tx.objectStore(BILLS);
   const [stored, server] = await Promise.all([
     promisify(meta.get('sequence')) as Promise<StoredSequence | undefined>,
     promisify(meta.get('serverSequence')) as Promise<StoredSequence | undefined>,
   ]);
-  const sequence = allocateSequence(stored ?? null, fyLabel, server ?? null);
-  const payload = build(sequence);
-  const bill: LocalBill = {
-    clientId: payload.clientId,
-    billNumber: payload.billNumber,
-    billedAt: payload.billedAt,
-    payload,
-    status: 'PENDING',
-  };
-  meta.put(sequence, 'sequence');
-  tx.objectStore(BILLS).put(bill);
+  let sequence = stored ?? null;
+  const issued: LocalBill[] = [];
+  for (const build of builders) {
+    sequence = allocateSequence(sequence, fyLabel, server ?? null);
+    const payload = build(sequence);
+    const bill: LocalBill = {
+      clientId: payload.clientId,
+      billNumber: payload.billNumber,
+      billedAt: payload.billedAt,
+      payload,
+      status: 'PENDING',
+    };
+    bills.put(bill);
+    issued.push(bill);
+  }
+  if (sequence) meta.put(sequence, 'sequence');
   await done(tx);
+  return issued;
+}
+
+export async function issueBill(
+  fyLabel: string,
+  build: (sequence: StoredSequence) => BillSyncInput,
+): Promise<LocalBill> {
+  const [bill] = await issueBills(fyLabel, [build]);
   return bill;
+}
+
+/** Bills issued at or after `sinceIso` (all of them when null), oldest first. */
+export async function billsSince(sinceIso: string | null): Promise<LocalBill[]> {
+  const db = await openDb();
+  const index = db.transaction(BILLS).objectStore(BILLS).index('billedAt');
+  const range = sinceIso ? IDBKeyRange.lowerBound(sinceIso, true) : null;
+  return (await promisify(index.getAll(range))) as LocalBill[];
+}
+
+/** Marks a bill cancelled on this device; synced to the server later. */
+export async function cancelLocalBill(clientId: string, reason: string): Promise<LocalBill> {
+  const db = await openDb();
+  const tx = db.transaction(BILLS, 'readwrite');
+  const store = tx.objectStore(BILLS);
+  const bill = (await promisify(store.get(clientId))) as LocalBill | undefined;
+  if (!bill) throw new Error('Bill not found on this counter.');
+  if (bill.cancel) throw new Error('This bill is already cancelled.');
+  const updated: LocalBill = {
+    ...bill,
+    cancel: { reason, cancelledAt: new Date().toISOString(), status: 'PENDING' },
+  };
+  store.put(updated);
+  await done(tx);
+  return updated;
+}
+
+export async function updateCancel(clientId: string, patch: Partial<LocalCancel>): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(BILLS, 'readwrite');
+  const store = tx.objectStore(BILLS);
+  const bill = (await promisify(store.get(clientId))) as LocalBill | undefined;
+  if (bill?.cancel) store.put({ ...bill, cancel: { ...bill.cancel, ...patch } });
+  await done(tx);
+}
+
+/** Bills whose cancellation still has to reach the server. */
+export async function pendingCancels(): Promise<LocalBill[]> {
+  const db = await openDb();
+  const all = (await promisify(db.transaction(BILLS).objectStore(BILLS).getAll())) as LocalBill[];
+  return all.filter((b) => b.cancel?.status === 'PENDING');
+}
+
+// --- Day-end closes --------------------------------------------------------
+
+/** When this counter last closed its day (local close, or the server's if later). */
+export async function getLastCloseAt(serverLastCloseAt?: string | null): Promise<string | null> {
+  const local = await getMeta<string>('lastCloseAt');
+  const candidates = [local, serverLastCloseAt].filter((v): v is string => Boolean(v));
+  return candidates.sort().at(-1) ?? null;
+}
+
+export async function saveShiftClose(payload: ShiftCloseInput): Promise<LocalShift> {
+  const db = await openDb();
+  const tx = db.transaction([META, SHIFTS], 'readwrite');
+  const shift: LocalShift = { clientId: payload.clientId, payload, status: 'PENDING' };
+  tx.objectStore(SHIFTS).put(shift);
+  tx.objectStore(META).put(payload.closedAt, 'lastCloseAt');
+  await done(tx);
+  return shift;
+}
+
+export async function pendingShifts(): Promise<LocalShift[]> {
+  const db = await openDb();
+  return (await promisify(
+    db.transaction(SHIFTS).objectStore(SHIFTS).index('status').getAll('PENDING'),
+  )) as LocalShift[];
+}
+
+export async function updateShift(clientId: string, patch: Partial<LocalShift>): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(SHIFTS, 'readwrite');
+  const store = tx.objectStore(SHIFTS);
+  const shift = (await promisify(store.get(clientId))) as LocalShift | undefined;
+  if (shift) store.put({ ...shift, ...patch });
+  await done(tx);
 }
 
 export async function listBills(limit = 50): Promise<LocalBill[]> {

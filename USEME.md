@@ -215,6 +215,27 @@ Stripe/Razorpay are connected (Section 9).
     bill was made. Don't clear the browser data of a counter while bills are pending.
   - A bill the server refuses (e.g. its totals don't add up) is marked **Rejected** with
     the reason and kept for review; it is never deleted.
+  - **Split payment:** one bill paid several ways (e.g. ₹300 cash + the rest by UPI).
+    Click **Split payment**, enter the amounts; the bill can be saved only when the
+    payments add up to the total.
+  - **Split bill:** one order, several bills (friends paying separately). Click **Split
+    bill**, choose 2–6 bills and move items (or single units — 4 chai can be 2 + 2) to
+    each bill, and pick each bill's payment. Each bill gets its own number; a ₹ discount
+    is shared in proportion, a % discount applies to every bill.
+  - **Cancel a bill** (owners, admins and managers only; works offline): **Cancel** next to
+    the bill in Recent bills, pick or type a reason. The bill is not deleted — GST rules
+    require it to stay in the series — it is marked CANCELLED, reprints show
+    "CANCELLED", and once synced the ingredients go back into stock, the sale is reversed
+    in Finance and the customer's loyalty points are taken back. Bills from a closed day
+    can't be cancelled.
+  - **Day-end close** (each counter, at the end of the shift; works offline): enter the
+    opening cash float and the cash counted in the drawer. The slip shows bills,
+    cancellations, sales, GST, Cash/UPI/Card totals, the expected cash and whether the
+    drawer is short or in excess; add a note to explain a difference. It prints and syncs
+    like a bill.
+- **Day-end** — the manager's report for any day: every counter's sales (net, GST,
+  discounts, Cash/UPI/Card), each counter's cash count with its variance, and every
+  bill cancelled that day with the reason and who cancelled it.
   - Menu changes reach a counter when it's online (**Refresh menu**, or on reopening).
     Offline, it bills at the prices it last downloaded.
 - **Tables** — your floor plan and which tables are occupied.

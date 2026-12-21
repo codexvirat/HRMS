@@ -14,9 +14,13 @@ import type { BillingSnapshot } from '../data/billing-snapshot';
 import {
   getDevice,
   pendingBills,
+  pendingCancels,
+  pendingShifts,
   saveSnapshot,
   setDevice,
   updateBill,
+  updateCancel,
+  updateShift,
   type DeviceRegistration,
 } from './billing-store';
 
@@ -24,6 +28,41 @@ export interface SyncResult {
   synced: number;
   rejected: { billNumber: string; error: string }[];
   stoppedBecause?: 'OFFLINE' | 'SIGNED_OUT' | 'SERVER_ERROR';
+}
+
+type Outcome = 'OK' | 'REJECTED' | 'STOP';
+
+async function post(
+  url: string,
+  body: unknown,
+  result: SyncResult,
+): Promise<{ outcome: Outcome; data?: { orderId?: string }; error?: string }> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      credentials: 'same-origin',
+    });
+  } catch {
+    result.stoppedBecause = 'OFFLINE';
+    return { outcome: 'STOP' };
+  }
+  const json = await response.json().catch(() => null);
+  if (response.ok) return { outcome: 'OK', data: json?.data };
+  if (response.status === 401) {
+    result.stoppedBecause = 'SIGNED_OUT';
+    return { outcome: 'STOP' };
+  }
+  if (response.status >= 500) {
+    result.stoppedBecause = 'SERVER_ERROR';
+    return { outcome: 'STOP' };
+  }
+  return {
+    outcome: 'REJECTED',
+    error: json?.error?.message ?? `Rejected (HTTP ${response.status})`,
+  };
 }
 
 let inFlight: Promise<SyncResult> | null = null;
@@ -38,40 +77,68 @@ export function syncPendingBills(): Promise<SyncResult> {
 
 async function run(): Promise<SyncResult> {
   const result: SyncResult = { synced: 0, rejected: [] };
-  for (const bill of await pendingBills()) {
-    let response: Response;
-    try {
-      response = await fetch('/api/pos/billing/bills', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(bill.payload),
-        credentials: 'same-origin',
-      });
-    } catch {
-      result.stoppedBecause = 'OFFLINE';
-      break;
-    }
 
-    if (response.ok) {
-      const body = await response.json().catch(() => null);
+  // 1. Bills, oldest first.
+  for (const bill of await pendingBills()) {
+    const r = await post('/api/pos/billing/bills', bill.payload, result);
+    if (r.outcome === 'STOP') return result;
+    if (r.outcome === 'OK') {
       await updateBill(bill.clientId, {
         status: 'SYNCED',
-        orderId: body?.data?.orderId,
+        orderId: r.data?.orderId,
         syncedAt: new Date().toISOString(),
         error: undefined,
       });
       result.synced++;
-    } else if (response.status === 401) {
-      result.stoppedBecause = 'SIGNED_OUT';
-      break;
-    } else if (response.status >= 500) {
-      result.stoppedBecause = 'SERVER_ERROR';
-      break;
     } else {
-      const body = await response.json().catch(() => null);
-      const error = body?.error?.message ?? `Rejected (HTTP ${response.status})`;
-      await updateBill(bill.clientId, { status: 'REJECTED', error });
-      result.rejected.push({ billNumber: bill.billNumber, error });
+      await updateBill(bill.clientId, { status: 'REJECTED', error: r.error });
+      result.rejected.push({ billNumber: bill.billNumber, error: r.error ?? 'Rejected' });
+    }
+  }
+
+  // 2. Cancellations — only once the bill itself is on the server.
+  for (const bill of await pendingCancels()) {
+    if (bill.status === 'PENDING') continue;
+    if (bill.status === 'REJECTED') {
+      // The server never recorded this bill, so there is nothing to reverse.
+      await updateCancel(bill.clientId, {
+        status: 'SYNCED',
+        error: 'Bill was never recorded on the server.',
+      });
+      continue;
+    }
+    const r = await post(
+      `/api/pos/billing/bills/${encodeURIComponent(bill.clientId)}/cancel`,
+      { reason: bill.cancel!.reason, cancelledAt: bill.cancel!.cancelledAt },
+      result,
+    );
+    if (r.outcome === 'STOP') return result;
+    await updateCancel(
+      bill.clientId,
+      r.outcome === 'OK'
+        ? { status: 'SYNCED', error: undefined }
+        : { status: 'REJECTED', error: r.error },
+    );
+    if (r.outcome === 'REJECTED') {
+      result.rejected.push({
+        billNumber: `${bill.billNumber} (cancel)`,
+        error: r.error ?? 'Rejected',
+      });
+    }
+  }
+
+  // 3. Day-end closes.
+  for (const shift of await pendingShifts()) {
+    const r = await post('/api/pos/billing/shifts', shift.payload, result);
+    if (r.outcome === 'STOP') return result;
+    await updateShift(
+      shift.clientId,
+      r.outcome === 'OK'
+        ? { status: 'SYNCED', error: undefined }
+        : { status: 'REJECTED', error: r.error },
+    );
+    if (r.outcome === 'REJECTED') {
+      result.rejected.push({ billNumber: 'Day-end close', error: r.error ?? 'Rejected' });
     }
   }
   return result;

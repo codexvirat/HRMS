@@ -25,19 +25,58 @@ import type { BillDiscount } from '../data/bill-math';
 import {
   getDevice,
   getSnapshot,
+  billsSince,
+  cancelLocalBill,
+  getLastCloseAt,
   issueBill,
+  issueBills,
+  saveShiftClose,
   listBills,
   type DeviceRegistration,
   type LocalBill,
 } from '../offline/billing-store';
 import { refreshSnapshot, registerDevice, syncPendingBills } from '../offline/billing-sync';
-import { BillReceipt } from './bill-receipt';
+import {
+  normalizePayments,
+  remainingToPay,
+  validatePayments,
+  type PaymentRow,
+  type ShiftBill,
+  type ShiftSummary,
+} from '../data/billing-split';
+import { BillReceipt, PrintArea, ShiftReceipt } from './bill-receipt';
+import { BillingCancelDialog } from './billing-cancel-dialog';
+import { BillingDayEndDialog } from './billing-day-end-dialog';
+import { BillingSplitDialog, type SplitResult } from './billing-split-dialog';
 import { BillingItemOptionsDialog } from './billing-item-options-dialog';
 
 type PaymentMethod = BillDraft['paymentMethod'];
 type OrderType = BillDraft['type'];
 
 const SYNC_INTERVAL_MS = 60_000;
+
+type PrintJob =
+  | { type: 'bills'; bills: LocalBill[] }
+  | {
+      type: 'shift';
+      deviceLabel: string;
+      openedAt: string;
+      closedAt: string;
+      summary: ShiftSummary;
+      note: string | null;
+    };
+
+function toShiftBill(bill: LocalBill): ShiftBill {
+  return {
+    billNumber: bill.billNumber,
+    billedAt: bill.billedAt,
+    total: bill.payload.totals.total,
+    taxAmount: bill.payload.totals.taxAmount,
+    discountAmount: bill.payload.totals.discountAmount,
+    payments: bill.payload.payments,
+    cancelled: Boolean(bill.cancel),
+  };
+}
 
 const PROBE_INTERVAL_MS = 15_000;
 const PROBE_TIMEOUT_MS = 4_000;
@@ -108,7 +147,13 @@ export function BillingScreen() {
   const [discountValue, setDiscountValue] = useState('');
   const [payment, setPayment] = useState<PaymentMethod>('CASH');
   const [tendered, setTendered] = useState('');
-  const [printing, setPrinting] = useState<LocalBill | null>(null);
+  const [splitPay, setSplitPay] = useState(false);
+  const [payRows, setPayRows] = useState<{ method: PaymentRow['method']; amount: string }[]>([]);
+  const [showSplit, setShowSplit] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState<LocalBill | null>(null);
+  const [dayEnd, setDayEnd] = useState<{ bills: ShiftBill[]; openedAt: string } | null>(null);
+  const [lastCloseAt, setLastCloseAt] = useState<string | null>(null);
+  const [printing, setPrinting] = useState<PrintJob | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const money = useMemo(() => {
@@ -121,6 +166,10 @@ export function BillingScreen() {
   }, [snapshot?.organization.currency]);
 
   const reloadBills = useCallback(async () => setBills(await listBills(30)), []);
+
+  useEffect(() => {
+    void getLastCloseAt(snapshot?.device?.lastCloseAt).then(setLastCloseAt);
+  }, [snapshot]);
 
   const sync = useCallback(
     async (quiet = true) => {
@@ -215,7 +264,110 @@ export function BillingScreen() {
     setCustomerPhone('');
     setCustomerName('');
     setPayment('CASH');
+    setSplitPay(false);
+    setPayRows([]);
     searchRef.current?.focus();
+  }
+
+  async function saveSplit(result: SplitResult) {
+    if (!device || !snapshot || busy) return;
+    setBusy(true);
+    try {
+      const billedAt = new Date();
+      const fyLabel = financialYearLabel(billedAt, snapshot.organization.timeZone);
+      const issued = await issueBills(
+        fyLabel,
+        result.carts.map(
+          (splitCartLines, i) => (sequence) =>
+            buildBillPayload({
+              clientId: crypto.randomUUID(),
+              device,
+              sequence,
+              billedAt,
+              cart: splitCartLines,
+              draft: {
+                type: orderType,
+                tableLabel,
+                customerName,
+                customerPhone,
+                discount: result.discounts[i],
+                paymentMethod: result.methods[i],
+              },
+            }).payload,
+        ),
+      );
+      toast.success(`Saved ${issued.length} bills: ${issued.map((b) => b.billNumber).join(', ')}`);
+      setShowSplit(false);
+      resetBill();
+      await reloadBills();
+      setPrinting({ type: 'bills', bills: issued });
+      if (online) void sync();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save the bills.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmCancel(reason: string) {
+    if (!cancelTarget) return;
+    try {
+      await cancelLocalBill(cancelTarget.clientId, reason);
+      toast.success(`Bill ${cancelTarget.billNumber} cancelled.`);
+      setCancelTarget(null);
+      await reloadBills();
+      if (online) void sync();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not cancel the bill.');
+    }
+  }
+
+  async function openDayEnd() {
+    const since = await getLastCloseAt(snapshot?.device?.lastCloseAt);
+    const shiftBills = await billsSince(since);
+    const openedAt =
+      since ?? shiftBills.map((b) => b.billedAt).sort()[0] ?? new Date().toISOString();
+    setDayEnd({ bills: shiftBills.map(toShiftBill), openedAt });
+  }
+
+  async function confirmDayEnd(summary: ShiftSummary, note: string) {
+    if (!device || !dayEnd) return;
+    const closedAt = new Date().toISOString();
+    try {
+      await saveShiftClose({
+        clientId: crypto.randomUUID(),
+        deviceId: device.id,
+        openedAt: dayEnd.openedAt,
+        closedAt,
+        openingCash: summary.openingCash,
+        countedCash: summary.countedCash ?? 0,
+        expectedCash: summary.expectedCash,
+        variance: summary.variance ?? 0,
+        billCount: summary.billCount,
+        cancelledCount: summary.cancelledCount,
+        grossSales: summary.grossSales,
+        discountTotal: summary.discountTotal,
+        taxTotal: summary.taxTotal,
+        paymentsByMethod: summary.paymentsByMethod,
+        firstBillNumber: summary.firstBillNumber,
+        lastBillNumber: summary.lastBillNumber,
+        note: note || null,
+      });
+      setLastCloseAt(closedAt);
+      setDayEnd(null);
+      toast.success('Day closed.');
+      setPrinting({
+        type: 'shift',
+        deviceLabel: `${device.code} · ${device.name}`,
+        openedAt: dayEnd.openedAt,
+        closedAt,
+        summary,
+        note: note || null,
+      });
+      if (online) void sync();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not close the day.');
+    }
   }
 
   async function saveBill(print: boolean) {
@@ -223,6 +375,16 @@ export function BillingScreen() {
     if (totals.total <= 0) {
       toast.error('Bill total must be more than zero.');
       return;
+    }
+    const splitRows = splitPay
+      ? payRows.map((r) => ({ method: r.method, amount: Number(r.amount) || 0 }))
+      : null;
+    if (splitRows) {
+      const problem = validatePayments(splitRows, totals.total);
+      if (problem) {
+        toast.error(problem);
+        return;
+      }
     }
     setBusy(true);
     try {
@@ -244,13 +406,14 @@ export function BillingScreen() {
               customerPhone,
               discount,
               paymentMethod: payment,
+              payments: splitRows ? normalizePayments(splitRows) : undefined,
             },
           }).payload,
       );
       toast.success(`Bill ${bill.billNumber} saved · ${money(bill.payload.totals.total)}`);
       resetBill();
       await reloadBills();
-      if (print) setPrinting(bill);
+      if (print) setPrinting({ type: 'bills', bills: [bill] });
       if (online) void sync();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not save the bill.');
@@ -335,7 +498,10 @@ export function BillingScreen() {
     );
   }
 
-  const pending = bills.filter((b) => b.status === 'PENDING').length;
+  const pending = bills.filter(
+    (b) => b.status === 'PENDING' || b.cancel?.status === 'PENDING',
+  ).length;
+  const canCancel = snapshot.permissions?.canCancelBills ?? false;
   const rejected = bills.filter((b) => b.status === 'REJECTED').length;
   const change = payment === 'CASH' && Number(tendered) > 0 ? Number(tendered) - totals.total : 0;
 
@@ -362,6 +528,9 @@ export function BillingScreen() {
             disabled={busy || !online}
           >
             Refresh menu
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => void openDayEnd()}>
+            Day-end close
           </Button>
         </div>
       </div>
@@ -563,14 +732,97 @@ export function BillingScreen() {
               <Button
                 key={m}
                 size="sm"
-                variant={payment === m ? 'default' : 'outline'}
-                onClick={() => setPayment(m)}
+                variant={!splitPay && payment === m ? 'default' : 'outline'}
+                onClick={() => {
+                  setSplitPay(false);
+                  setPayment(m);
+                }}
               >
                 {m === 'CASH' ? 'Cash' : m}
               </Button>
             ))}
+            <Button
+              size="sm"
+              variant={splitPay ? 'default' : 'outline'}
+              onClick={() => {
+                setSplitPay(true);
+                setPayRows((rows) =>
+                  rows.length > 0 ? rows : [{ method: 'CASH', amount: String(totals.total) }],
+                );
+              }}
+            >
+              Split payment
+            </Button>
           </div>
-          {payment === 'CASH' && (
+          {splitPay && (
+            <div className="grid gap-1 text-sm">
+              {payRows.map((row, i) => (
+                <div key={i} className="flex gap-2">
+                  <select
+                    aria-label={`Payment ${i + 1} method`}
+                    value={row.method}
+                    onChange={(e) =>
+                      setPayRows((rs) =>
+                        rs.map((r, j) =>
+                          j === i ? { ...r, method: e.target.value as PaymentRow['method'] } : r,
+                        ),
+                      )
+                    }
+                    className="border-input rounded-md border bg-transparent px-2"
+                  >
+                    <option value="CASH">Cash</option>
+                    <option value="UPI">UPI</option>
+                    <option value="CARD">Card</option>
+                  </select>
+                  <Input
+                    value={row.amount}
+                    onChange={(e) =>
+                      setPayRows((rs) =>
+                        rs.map((r, j) => (j === i ? { ...r, amount: e.target.value } : r)),
+                      )
+                    }
+                    inputMode="decimal"
+                    aria-label={`Payment ${i + 1} amount`}
+                  />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setPayRows((rs) => rs.filter((_, j) => j !== i))}
+                  >
+                    ×
+                  </Button>
+                </div>
+              ))}
+              <Button
+                size="sm"
+                variant="outline"
+                className="justify-self-start"
+                onClick={() =>
+                  setPayRows((rs) => [
+                    ...rs,
+                    {
+                      method: 'UPI',
+                      amount: String(
+                        remainingToPay(
+                          rs.map((r) => ({ method: r.method, amount: Number(r.amount) || 0 })),
+                          totals.total,
+                        ),
+                      ),
+                    },
+                  ])
+                }
+              >
+                Add payment
+              </Button>
+              <p className="text-muted-foreground text-xs">
+                {validatePayments(
+                  payRows.map((r) => ({ method: r.method, amount: Number(r.amount) || 0 })),
+                  totals.total,
+                ) ?? 'Payments match the total.'}
+              </p>
+            </div>
+          )}
+          {!splitPay && payment === 'CASH' && (
             <div className="flex items-center gap-2 text-sm">
               <Input
                 value={tendered}
@@ -600,9 +852,19 @@ export function BillingScreen() {
             </Button>
           </div>
           {cart.length > 0 && (
-            <Button variant="ghost" size="sm" onClick={resetBill}>
-              Clear bill
-            </Button>
+            <div className="flex justify-between">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowSplit(true)}
+                disabled={cart.reduce((s, l) => s + l.quantity, 0) < 2}
+              >
+                Split bill
+              </Button>
+              <Button variant="ghost" size="sm" onClick={resetBill}>
+                Clear bill
+              </Button>
+            </div>
           )}
         </div>
       </div>
@@ -641,15 +903,37 @@ export function BillingScreen() {
                       ? 'Rejected'
                       : 'Pending'}
                 </Badge>
+                {bill.cancel && (
+                  <Badge variant="destructive">
+                    Cancelled
+                    {bill.cancel.status === 'PENDING'
+                      ? ' · pending sync'
+                      : bill.cancel.status === 'REJECTED'
+                        ? ' · cancel rejected'
+                        : ''}
+                  </Badge>
+                )}
                 {bill.error && <span className="text-destructive text-xs">{bill.error}</span>}
-                <Button
-                  className="ml-auto"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setPrinting(bill)}
-                >
-                  Reprint
-                </Button>
+                {bill.cancel?.error && (
+                  <span className="text-destructive text-xs">{bill.cancel.error}</span>
+                )}
+                <div className="ml-auto flex gap-1">
+                  {canCancel &&
+                    !bill.cancel &&
+                    bill.status !== 'REJECTED' &&
+                    (!lastCloseAt || bill.billedAt > lastCloseAt) && (
+                      <Button variant="ghost" size="sm" onClick={() => setCancelTarget(bill)}>
+                        Cancel
+                      </Button>
+                    )}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setPrinting({ type: 'bills', bills: [bill] })}
+                  >
+                    Reprint
+                  </Button>
+                </div>
               </li>
             ))}
           </ul>
@@ -672,8 +956,56 @@ export function BillingScreen() {
           }}
         />
       )}
+      {showSplit && (
+        <BillingSplitDialog
+          cart={cart}
+          discount={discount}
+          money={money}
+          onClose={() => setShowSplit(false)}
+          onConfirm={(result) => void saveSplit(result)}
+        />
+      )}
+      {cancelTarget && (
+        <BillingCancelDialog
+          billNumber={cancelTarget.billNumber}
+          total={money(cancelTarget.payload.totals.total)}
+          onClose={() => setCancelTarget(null)}
+          onConfirm={(reason) => void confirmCancel(reason)}
+        />
+      )}
+      {dayEnd && (
+        <BillingDayEndDialog
+          bills={dayEnd.bills}
+          openedAt={dayEnd.openedAt}
+          money={money}
+          onClose={() => setDayEnd(null)}
+          onConfirm={(summary, note) => void confirmDayEnd(summary, note)}
+        />
+      )}
       {printing && (
-        <BillReceipt bill={printing.payload} organization={snapshot.organization} money={money} />
+        <PrintArea>
+          {printing.type === 'bills' ? (
+            printing.bills.map((bill) => (
+              <BillReceipt
+                key={bill.clientId}
+                bill={bill.payload}
+                organization={snapshot.organization}
+                money={money}
+                cancelReason={bill.cancel?.reason}
+              />
+            ))
+          ) : (
+            <ShiftReceipt
+              organization={snapshot.organization}
+              deviceLabel={printing.deviceLabel}
+              openedAt={printing.openedAt}
+              closedAt={printing.closedAt}
+              summary={printing.summary}
+              note={printing.note}
+              money={money}
+            />
+          )}
+        </PrintArea>
       )}
     </div>
   );

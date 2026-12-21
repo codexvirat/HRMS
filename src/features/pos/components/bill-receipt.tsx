@@ -3,6 +3,7 @@
 import { computeBill } from '../data/bill-math';
 import type { BillingSnapshot } from '../data/billing-snapshot';
 import type { BillSyncInput } from '../schemas/bill.schema';
+import type { ShiftSummary } from '../data/billing-split';
 
 const TYPE_LABEL = { DINE_IN: 'Dine-in', TAKEAWAY: 'Takeaway', DELIVERY: 'Delivery' } as const;
 
@@ -12,12 +13,41 @@ const TYPE_LABEL = { DINE_IN: 'Dine-in', TAKEAWAY: 'Takeaway', DELIVERY: 'Delive
  * browser remembers it). Totals are recomputed from the stored payload with
  * the same bill math the server uses.
  */
+/**
+ * Off-screen container printed via the browser's print dialog (works
+ * offline). Each child receipt starts on a new page/cut.
+ */
+export function PrintArea({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="bill-receipt" aria-hidden>
+      <style>{`
+        .bill-receipt { position: fixed; left: -10000px; top: 0; width: 72mm; font: 12px/1.35 ui-monospace, monospace; color: #000; background: #fff; }
+        .bill-receipt .row { display: flex; justify-content: space-between; gap: 8px; }
+        .bill-receipt .center { text-align: center; }
+        .bill-receipt hr { border: 0; border-top: 1px dashed #000; margin: 6px 0; }
+        .bill-receipt .muted { font-size: 11px; }
+        .bill-receipt .receipt-page + .receipt-page { break-before: page; }
+        @media print {
+          @page { size: 80mm auto; margin: 4mm; }
+          body * { visibility: hidden !important; }
+          .bill-receipt, .bill-receipt * { visibility: visible !important; }
+          .bill-receipt { position: absolute; left: 0; top: 0; }
+        }
+      `}</style>
+      {children}
+    </div>
+  );
+}
+
 export function BillReceipt({
   bill,
   organization,
   money,
+  cancelReason,
 }: {
   bill: BillSyncInput;
+  /** Set when reprinting a cancelled bill. */
+  cancelReason?: string | null;
   organization: BillingSnapshot['organization'];
   money: (value: number) => string;
 }) {
@@ -29,24 +59,17 @@ export function BillReceipt({
   }).format(new Date(bill.billedAt));
 
   return (
-    <div id="bill-receipt-print" className="bill-receipt" aria-hidden>
-      <style>{`
-        .bill-receipt { position: fixed; left: -10000px; top: 0; width: 72mm; font: 12px/1.35 ui-monospace, monospace; color: #000; background: #fff; }
-        .bill-receipt .row { display: flex; justify-content: space-between; gap: 8px; }
-        .bill-receipt .center { text-align: center; }
-        .bill-receipt hr { border: 0; border-top: 1px dashed #000; margin: 6px 0; }
-        .bill-receipt .muted { font-size: 11px; }
-        @media print {
-          @page { size: 80mm auto; margin: 4mm; }
-          body * { visibility: hidden !important; }
-          .bill-receipt, .bill-receipt * { visibility: visible !important; }
-          .bill-receipt { position: absolute; left: 0; top: 0; }
-        }
-      `}</style>
+    <div className="receipt-page">
       <div className="center">
         <strong>{organization.name}</strong>
         {organization.gstin && <div className="muted">GSTIN: {organization.gstin}</div>}
         <div className="muted">TAX INVOICE</div>
+        {cancelReason && (
+          <div>
+            <strong>*** CANCELLED ***</strong>
+            <div className="muted">{cancelReason}</div>
+          </div>
+        )}
       </div>
       <hr />
       <div className="row">
@@ -112,6 +135,70 @@ export function BillReceipt({
       <div className="muted">Paid by {bill.payments.map((p) => p.method).join(', ')}</div>
       <hr />
       <div className="center muted">Thank you! Visit again.</div>
+    </div>
+  );
+}
+
+/** Day-end / shift close slip for the cashier and manager. */
+export function ShiftReceipt({
+  organization,
+  deviceLabel,
+  openedAt,
+  closedAt,
+  summary,
+  note,
+  money,
+}: {
+  organization: BillingSnapshot['organization'];
+  deviceLabel: string;
+  openedAt: string;
+  closedAt: string;
+  summary: ShiftSummary;
+  note?: string | null;
+  money: (value: number) => string;
+}) {
+  const fmt = (iso: string) =>
+    new Intl.DateTimeFormat('en-IN', {
+      timeZone: organization.timeZone,
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    }).format(new Date(iso));
+  const row = (label: string, value: string) => (
+    <div className="row">
+      <span>{label}</span>
+      <span>{value}</span>
+    </div>
+  );
+  return (
+    <div className="receipt-page">
+      <div className="center">
+        <strong>{organization.name}</strong>
+        <div className="muted">DAY-END REPORT · {deviceLabel}</div>
+      </div>
+      <hr />
+      <div className="muted">From {fmt(openedAt)}</div>
+      <div className="muted">To {fmt(closedAt)}</div>
+      {summary.firstBillNumber && (
+        <div className="muted">
+          Bills {summary.firstBillNumber} – {summary.lastBillNumber}
+        </div>
+      )}
+      <hr />
+      {row('Bills', String(summary.billCount))}
+      {row('Cancelled', String(summary.cancelledCount))}
+      {row('Net sales', money(summary.netSales))}
+      {row('GST', money(summary.taxTotal))}
+      {row('Discounts', money(summary.discountTotal))}
+      {row('Total sales', money(summary.grossSales))}
+      <hr />
+      {Object.entries(summary.paymentsByMethod).map(([m, v]) => row(m, money(v)))}
+      <hr />
+      {row('Opening cash', money(summary.openingCash))}
+      {row('Expected cash', money(summary.expectedCash))}
+      {summary.countedCash != null && row('Counted cash', money(summary.countedCash))}
+      {summary.variance != null &&
+        row('Variance', `${summary.variance > 0 ? '+' : ''}${money(summary.variance)}`)}
+      {note && <div className="muted">Note: {note}</div>}
     </div>
   );
 }
