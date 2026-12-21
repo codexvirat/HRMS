@@ -46,6 +46,10 @@ model Organization {
   posTables         PosTable[]
   posOrders         PosOrder[]
   posPayments       PosPayment[]
+  posMenuVariants   PosMenuItemVariant[]
+  posAddonGroups    PosAddonGroup[]
+  posAddons         PosAddon[]
+  posBillingDevices PosBillingDevice[]
 
   unitsOfMeasure      UnitOfMeasure[]
   inventoryCategories InventoryCategory[]
@@ -637,16 +641,111 @@ model PosMenuItem {
   description    String?
   price          Decimal  @db.Decimal(10, 2)
   isAvailable    Boolean  @default(true)
+  // Fast billing: short code typed at the counter, e.g. "PBM" (unique per org).
+  shortCode      String?
+  // Item-level GST % (restaurants: usually 5). Null → org default rate.
+  gstRatePercent Decimal? @db.Decimal(5, 2)
+  hsnSac         String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  category     PosMenuCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  category     PosMenuCategory         @relation(fields: [categoryId], references: [id], onDelete: Cascade)
   orderItems   PosOrderItem[]
   recipe       Recipe?
+  variants     PosMenuItemVariant[]
+  addonGroups  PosMenuItemAddonGroup[]
 
+  @@unique([organizationId, shortCode])
   @@index([organizationId])
   @@map("pos_menu_items")
+}
+
+// A sellable size/portion of a menu item (Half / Full, Regular / Large).
+// When an item has variants, one must be picked and its price replaces the
+// item's base price.
+model PosMenuItemVariant {
+  id             String   @id @default(cuid())
+  organizationId String
+  menuItemId     String
+  name           String
+  price          Decimal  @db.Decimal(10, 2)
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  menuItem     PosMenuItem  @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+
+  @@unique([menuItemId, name])
+  @@index([organizationId])
+  @@map("pos_menu_item_variants")
+}
+
+// Reusable add-on group ("Extra toppings", "Choose a dip"), attachable to
+// many items. minSelect/maxSelect bound how many add-ons a line may carry
+// (maxSelect 0 = no limit).
+model PosAddonGroup {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  minSelect      Int      @default(0)
+  maxSelect      Int      @default(0)
+  createdAt      DateTime @default(now())
+
+  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  addons       PosAddon[]
+  items        PosMenuItemAddonGroup[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("pos_addon_groups")
+}
+
+model PosAddon {
+  id             String   @id @default(cuid())
+  organizationId String
+  groupId        String
+  name           String
+  price          Decimal  @default(0) @db.Decimal(10, 2)
+  isAvailable    Boolean  @default(true)
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  group        PosAddonGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, name])
+  @@index([organizationId])
+  @@map("pos_addons")
+}
+
+model PosMenuItemAddonGroup {
+  menuItemId String
+  groupId    String
+
+  menuItem PosMenuItem   @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+  group    PosAddonGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([menuItemId, groupId])
+  @@map("pos_menu_item_addon_groups")
+}
+
+// A billing counter/terminal. Each device issues bills in its own number
+// series (e.g. C1/26-27/00001) so devices billing offline never collide —
+// GST rules allow multiple invoice series.
+model PosBillingDevice {
+  id             String    @id @default(cuid())
+  organizationId String
+  code           String
+  name           String
+  createdAt      DateTime  @default(now())
+  lastSeenAt     DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  orders       PosOrder[]
+
+  @@unique([organizationId, code])
+  @@map("pos_billing_devices")
 }
 
 enum PosTableStatus {
@@ -695,7 +794,16 @@ model PosOrder {
   discountAmount  Decimal        @default(0) @db.Decimal(10, 2)
   tipAmount       Decimal        @default(0) @db.Decimal(10, 2)
   taxAmount       Decimal        @default(0) @db.Decimal(10, 2)
+  // Bill rounded to the nearest rupee; this is the +/- paise adjustment.
+  roundOff        Decimal        @default(0) @db.Decimal(10, 2)
   notes           String?
+  // Fast/offline billing: bill number from the device's series, the
+  // device-generated id that makes sync idempotent, and when the bill was
+  // actually issued on the device (may be long before it synced).
+  billNumber      String?
+  clientId        String?
+  deviceId        String?
+  billedAt        DateTime?
   createdAt       DateTime       @default(now())
   closedAt        DateTime?
 
@@ -706,7 +814,10 @@ model PosOrder {
   couponRedemption  CouponRedemption?
   loyaltyRedemption LoyaltyRedemption?
   creditNotes       CreditNote[]
+  device            PosBillingDevice?  @relation(fields: [deviceId], references: [id])
 
+  @@unique([organizationId, billNumber])
+  @@unique([organizationId, clientId])
   @@index([organizationId])
   @@map("pos_orders")
 }
@@ -730,15 +841,21 @@ enum PosOrderItemStatus {
 }
 
 model PosOrderItem {
-  id         String             @id @default(cuid())
-  orderId    String
-  menuItemId String
-  quantity   Int                @default(1)
-  unitPrice  Decimal            @db.Decimal(10, 2)
-  notes      String?
-  status     PosOrderItemStatus @default(PENDING)
-  createdAt  DateTime           @default(now())
-  updatedAt  DateTime           @updatedAt
+  id             String             @id @default(cuid())
+  orderId        String
+  menuItemId     String
+  quantity       Int                @default(1)
+  // Per-unit price including the chosen variant and add-ons.
+  unitPrice      Decimal            @db.Decimal(10, 2)
+  // Snapshots at billing time, so later menu edits never change old bills.
+  variantName    String?
+  addons         Json? // [{ name, price }]
+  gstRatePercent Decimal            @default(0) @db.Decimal(5, 2)
+  taxAmount      Decimal            @default(0) @db.Decimal(10, 2)
+  notes          String?
+  status         PosOrderItemStatus @default(PENDING)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
 
   order    PosOrder    @relation(fields: [orderId], references: [id], onDelete: Cascade)
   menuItem PosMenuItem @relation(fields: [menuItemId], references: [id])

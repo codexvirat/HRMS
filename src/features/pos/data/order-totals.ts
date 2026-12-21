@@ -6,6 +6,7 @@ export interface OrderTotals {
   discountAmount: number;
   tipAmount: number;
   taxAmount: number;
+  roundOff: number;
   total: number;
   paid: number;
   balance: number;
@@ -16,6 +17,8 @@ export function computeOrderTotals(order: {
   discountAmount: unknown;
   tipAmount: unknown;
   taxAmount: unknown;
+  /** Bills from fast billing are rounded to the rupee; older orders have none. */
+  roundOff?: unknown;
   payments: { amount: unknown }[];
 }): OrderTotals {
   const subtotal = order.items.reduce(
@@ -25,7 +28,8 @@ export function computeOrderTotals(order: {
   const discountAmount = Number(order.discountAmount);
   const tipAmount = Number(order.tipAmount);
   const taxAmount = Number(order.taxAmount);
-  const total = Math.max(0, subtotal - discountAmount) + tipAmount + taxAmount;
+  const roundOff = Number(order.roundOff ?? 0);
+  const total = Math.max(0, subtotal - discountAmount) + tipAmount + taxAmount + roundOff;
   const paid = order.payments.reduce((sum, p) => sum + Number(p.amount), 0);
 
   return {
@@ -33,6 +37,7 @@ export function computeOrderTotals(order: {
     discountAmount,
     tipAmount,
     taxAmount,
+    roundOff,
     total,
     paid,
     balance: Math.max(0, total - paid),
