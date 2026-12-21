@@ -60,7 +60,7 @@ test('table view: hold a table, then bill it', async ({ page }) => {
   await search.press('Enter');
   await search.fill('DM');
   await search.press('Enter');
-  await page.getByRole('button', { name: /KOT \/ Hold/ }).click();
+  await page.getByRole('button', { name: /^KOT \(F8\)/ }).click();
 
   // Back on the floor: T2 is running with its amount (400 + 5% = ₹420).
   const t2 = page.getByRole('button', { name: 'Table T2, running' });
@@ -68,12 +68,29 @@ test('table view: hold a table, then bill it', async ({ page }) => {
   await expect(t2).toContainText('₹420.00');
   await expect(page.getByText('Running (1)')).toBeVisible();
 
-  // Reopen and bill it.
+  // Reopen, add one more item, KOT again — the order must stay open.
   await t2.click();
   await expect(page.getByText('Running · Table T2')).toBeVisible();
   await expect(page.getByText('2 sent to kitchen')).toBeVisible();
-  await page.getByRole('button', { name: 'UPI' }).click();
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await search.fill('DM');
+  await search.press('Enter');
+  await page.getByRole('button', { name: /^KOT \(F8\)/ }).click();
+  await expect(t2).toContainText('₹630.00', { timeout: 10_000 }); // 3 × 200 + 5%
+
+  // Print the bill for the guest: still open, table shows "bill printed".
+  await t2.click();
+  await expect(page.getByText('3 sent to kitchen')).toBeVisible();
+  await page.getByRole('button', { name: /Print bill/ }).click();
+  await expect(page.getByText(/stays open until you settle/)).toBeVisible();
+  await page.getByRole('button', { name: 'Tables', exact: true }).click();
+  const printed = page.getByRole('button', { name: 'Table T2, bill printed' });
+  await expect(printed).toBeVisible();
+
+  // Settle it.
+  await printed.click();
+  await page.getByRole('button', { name: /Settle \(F9\)/ }).click();
+  await page.getByRole('radio', { name: 'UPI' }).click();
+  await page.getByRole('button', { name: 'Settle', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Table T2, free' })).toBeVisible({
     timeout: 10_000,
   });
@@ -94,5 +111,5 @@ test('table view: hold a table, then bill it', async ({ page }) => {
   await page.goto('/pos/bills');
   await page.waitForLoadState('networkidle');
   await expect(page.getByText(/C1\/\d{2}-\d{2}\/00001/)).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByRole('cell', { name: '₹420.00' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: '₹630.00' })).toBeVisible();
 });

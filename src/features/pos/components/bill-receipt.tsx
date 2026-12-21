@@ -45,10 +45,13 @@ export function BillReceipt({
   organization,
   money,
   cancelReason,
+  preBill = false,
 }: {
   bill: BillSyncInput;
   /** Set when reprinting a cancelled bill. */
   cancelReason?: string | null;
+  /** Pre-bill for the guest to check before paying: no number, not a tax invoice. */
+  preBill?: boolean;
   organization: BillingSnapshot['organization'];
   money: (value: number) => string;
 }) {
@@ -64,7 +67,7 @@ export function BillReceipt({
       <div className="center">
         <strong>{organization.name}</strong>
         {organization.gstin && <div className="muted">GSTIN: {organization.gstin}</div>}
-        <div className="muted">TAX INVOICE</div>
+        <div className="muted">{preBill ? 'BILL — NOT PAID' : 'TAX INVOICE'}</div>
         {cancelReason && (
           <div>
             <strong>*** CANCELLED ***</strong>
@@ -74,7 +77,7 @@ export function BillReceipt({
       </div>
       <hr />
       <div className="row">
-        <span>Bill: {bill.billNumber}</span>
+        <span>{preBill ? 'Pre-bill' : `Bill: ${bill.billNumber}`}</span>
         <span>{TYPE_LABEL[bill.type]}</span>
       </div>
       <div className="row muted">
@@ -133,7 +136,9 @@ export function BillReceipt({
         <strong>TOTAL</strong>
         <strong>{money(totals.total)}</strong>
       </div>
-      <div className="muted">Paid by {bill.payments.map((p) => p.method).join(', ')}</div>
+      {!preBill && (
+        <div className="muted">Paid by {bill.payments.map((p) => p.method).join(', ')}</div>
+      )}
       <hr />
       <div className="center muted">Thank you! Visit again.</div>
     </div>

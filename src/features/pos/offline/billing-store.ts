@@ -300,6 +300,8 @@ export interface RunningOrder {
   customerPhone: string;
   cart: CartLine[];
   sent: SentMap;
+  /** Set when a pre-bill was printed for the guest; cleared if items change. */
+  billPrintedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }

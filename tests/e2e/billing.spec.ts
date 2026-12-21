@@ -84,7 +84,8 @@ test('fast billing works offline and syncs when back online', async ({ page, con
   await search.fill('CH');
   await search.press('Enter'); // merges into qty 2
   await expect(page.getByTestId('bill-total')).toHaveText('₹42.00'); // 40 + 5% = 42
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: /Settle \(F9\)/ }).click();
+  await page.getByRole('button', { name: 'Settle', exact: true }).click();
   const firstBill = page.locator('li', { hasText: /C1\/\d{2}-\d{2}\/00001/ });
   await expect(firstBill.getByText('Synced')).toBeVisible({ timeout: 15_000 });
 
@@ -104,8 +105,9 @@ test('fast billing works offline and syncs when back online', async ({ page, con
   await page.getByRole('button', { name: 'Toggle discount type' }).click(); // 10%
   // 310 − 31 = 279, +5% = 292.95 → 293
   await expect(page.getByTestId('bill-total')).toHaveText('₹293.00');
-  await page.getByRole('button', { name: 'UPI' }).click();
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: /Settle \(F9\)/ }).click();
+  await page.getByRole('radio', { name: 'UPI' }).click();
+  await page.getByRole('button', { name: 'Settle', exact: true }).click();
 
   const offlineBill = page.locator('li', { hasText: /C1\/\d{2}-\d{2}\/00002/ });
   await expect(offlineBill.getByText('Pending')).toBeVisible({ timeout: 10_000 });

@@ -200,10 +200,19 @@ Stripe/Razorpay are connected (Section 9).
   internet**:
   - Type an item's **short code** (e.g. `PBM`) or name and press **Enter** to add it; tap
     items by category; items with sizes or add-ons open a picker.
-  - Choose Takeaway / Dine-in (with table) / Delivery, an optional customer phone, a
-    discount in ₹ or %, and Cash / UPI / Card (enter cash received to see the change).
-  - **F9** (or Ctrl+Enter) saves and prints an 80mm receipt with CGST/SGST and round off.
-    Pick the receipt printer in the print dialog once; the browser remembers it.
+  - Choose Dine-in (with table) / Takeaway / Delivery, an optional customer phone and a
+    discount in ₹ or %. Restaurants with tables start on the **floor view**: tap a table
+    to open its order; free tables are plain, running ones orange, ones whose bill was
+    printed green.
+  - The three buttons at the bottom of the bill:
+    - **KOT (F8)** — sends the items to the kitchen; the order **stays open** on its table
+      (or as a token), so you can keep adding items and sending KOTs.
+    - **Print bill** — prints the bill for the guest to check ("not paid", no bill
+      number); the order still stays open.
+    - **Settle (F9)** — opens the payment window: Cash (enter cash received to see the
+      change), UPI, Card or **Split** (several methods). Only **Settle** / **Settle &
+      Print (Enter)** there issues the numbered bill and closes the order — nothing closes
+      an order by accident.
   - **First time on each counter (needs internet once):** open Billing and click
     **Register this counter**. Each counter gets its own bill series (`C1/26-27/00001`,
     `C2/…`; a new series each financial year), so two counters never print the same
@@ -216,7 +225,7 @@ Stripe/Razorpay are connected (Section 9).
   - A bill the server refuses (e.g. its totals don't add up) is marked **Rejected** with
     the reason and kept for review; it is never deleted.
   - **Split payment:** one bill paid several ways (e.g. ₹300 cash + the rest by UPI).
-    Click **Split payment**, enter the amounts; the bill can be saved only when the
+    In the Settle window choose **Split** and enter the amounts; it settles only when the
     payments add up to the total.
   - **Split bill:** one order, several bills (friends paying separately). Click **Split
     bill**, choose 2–6 bills and move items (or single units — 4 chai can be 2 + 2) to
@@ -238,7 +247,7 @@ Stripe/Razorpay are connected (Section 9).
       its network printer (printers are added in **Integrations → Printers**). Then pick
       each category's station (e.g. Drinks → Bar) with the "KOT" selector next to the
       category name; a single item can override it in its Billing options.
-    - **KOT / Hold (F8)** sends the order to the kitchen and parks it as a **running
+    - **KOT (F8)** sends the order to the kitchen and parks it as a **running
       order** (shown as "Table T4" or "Token 2" above the menu). Tap it later to add
       items; the next KOT prints **only the new items**, and items you reduce or remove
       print as **CANCEL** lines so the kitchen doesn't cook them. **Discard order** sends

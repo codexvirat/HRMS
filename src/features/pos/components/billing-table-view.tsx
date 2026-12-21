@@ -50,6 +50,9 @@ export function BillingTableView({
   );
   const tokens = runningOrders.filter((o) => !(o.orderType === 'DINE_IN' && o.tableLabel));
   const running = tables.filter((t) => byTable.has(t.name.toLowerCase())).length;
+  const printedCount = tables.filter(
+    (t) => byTable.get(t.name.toLowerCase())?.billPrintedAt,
+  ).length;
 
   return (
     <div className="grid gap-6">
@@ -74,7 +77,10 @@ export function BillingTableView({
             )
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="size-3 rounded bg-amber-500" /> Running ({running})
+            <span className="size-3 rounded bg-amber-500" /> Running ({running - printedCount})
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="size-3 rounded bg-emerald-500" /> Bill printed ({printedCount})
           </span>
         </div>
       </div>
@@ -97,12 +103,16 @@ export function BillingTableView({
                 key={table.id}
                 type="button"
                 onClick={() => (order ? onOpenOrder(order) : onOpenTable(table.name))}
-                aria-label={`Table ${table.name}${order ? ', running' : ', free'}`}
+                aria-label={`Table ${table.name}${
+                  order ? (order.billPrintedAt ? ', bill printed' : ', running') : ', free'
+                }`}
                 className={cn(
                   'flex aspect-[5/4] flex-col justify-between rounded-xl border-2 p-3 text-left transition',
-                  order
-                    ? 'border-amber-500 bg-amber-500/15 hover:bg-amber-500/25'
-                    : 'border-border bg-card hover:border-foreground/40 hover:bg-muted',
+                  order?.billPrintedAt
+                    ? 'border-emerald-500 bg-emerald-500/15 hover:bg-emerald-500/25'
+                    : order
+                      ? 'border-amber-500 bg-amber-500/15 hover:bg-amber-500/25'
+                      : 'border-border bg-card hover:border-foreground/40 hover:bg-muted',
                 )}
               >
                 <div className="flex items-start justify-between">
@@ -114,7 +124,14 @@ export function BillingTableView({
                 </div>
                 {order ? (
                   <div className="grid gap-0.5">
-                    <span className="text-base font-semibold text-amber-600 dark:text-amber-400">
+                    <span
+                      className={cn(
+                        'text-base font-semibold',
+                        order.billPrintedAt
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-amber-600 dark:text-amber-400',
+                      )}
+                    >
                       {money(total)}
                     </span>
                     <span className="text-muted-foreground text-xs">

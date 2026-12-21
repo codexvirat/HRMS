@@ -57,14 +57,7 @@ import {
   type LocalBill,
 } from '../offline/billing-store';
 import { refreshSnapshot, registerDevice, syncPendingBills } from '../offline/billing-sync';
-import {
-  normalizePayments,
-  remainingToPay,
-  validatePayments,
-  type PaymentRow,
-  type ShiftBill,
-  type ShiftSummary,
-} from '../data/billing-split';
+import { type ShiftBill, type ShiftSummary } from '../data/billing-split';
 import {
   buildBillReceiptBytes,
   buildKotBytes,
@@ -79,13 +72,13 @@ import { zonedToday } from '../data/zoned-day';
 import { bridgeHealth, bridgePrint } from '../offline/print-bridge-client';
 import { BillReceipt, KotSlip, PrintArea, ShiftReceipt } from './bill-receipt';
 import { BillingPrintSettingsDialog } from './billing-print-settings-dialog';
+import { BillingSettleDialog, type SettleResult } from './billing-settle-dialog';
 import { BillingTableView } from './billing-table-view';
 import { BillingCancelDialog } from './billing-cancel-dialog';
 import { BillingDayEndDialog } from './billing-day-end-dialog';
 import { BillingSplitDialog, type SplitResult } from './billing-split-dialog';
 import { BillingItemOptionsDialog } from './billing-item-options-dialog';
 
-type PaymentMethod = BillDraft['paymentMethod'];
 type OrderType = BillDraft['type'];
 
 const SYNC_INTERVAL_MS = 60_000;
@@ -115,7 +108,7 @@ const CATEGORY_DOTS = [
 type KotJob = { kot: Kot; header: KotHeader };
 
 type PrintJob =
-  | { type: 'bills'; bills: LocalBill[]; kots?: KotJob[] }
+  | { type: 'bills'; bills: LocalBill[]; kots?: KotJob[]; preBill?: boolean }
   | {
       type: 'shift';
       deviceLabel: string;
@@ -204,10 +197,7 @@ export function BillingScreen() {
   const [customerName, setCustomerName] = useState('');
   const [discountType, setDiscountType] = useState<'AMOUNT' | 'PERCENT'>('AMOUNT');
   const [discountValue, setDiscountValue] = useState('');
-  const [payment, setPayment] = useState<PaymentMethod>('CASH');
-  const [tendered, setTendered] = useState('');
-  const [splitPay, setSplitPay] = useState(false);
-  const [payRows, setPayRows] = useState<{ method: PaymentRow['method']; amount: string }[]>([]);
+  const [showSettle, setShowSettle] = useState(false);
   const [showSplit, setShowSplit] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<LocalBill | null>(null);
   const [dayEnd, setDayEnd] = useState<{ bills: ShiftBill[]; openedAt: string } | null>(null);
@@ -345,13 +335,9 @@ export function BillingScreen() {
   function resetBill() {
     setCart([]);
     setDiscountValue('');
-    setTendered('');
     setTableLabel('');
     setCustomerPhone('');
     setCustomerName('');
-    setPayment('CASH');
-    setSplitPay(false);
-    setPayRows([]);
     setActiveOrder(null);
     setSent({});
     searchRef.current?.focus();
@@ -456,6 +442,7 @@ export function BillingScreen() {
         customerPhone,
         cart,
         sent: markAllSent(cart),
+        billPrintedAt: null,
         createdAt: activeOrder?.createdAt ?? now,
         updatedAt: now,
       });
@@ -478,10 +465,6 @@ export function BillingScreen() {
     setCustomerName(order.customerName);
     setCustomerPhone(order.customerPhone);
     setDiscountValue('');
-    setTendered('');
-    setSplitPay(false);
-    setPayRows([]);
-    setPayment('CASH');
     setQuery('');
   }
 
@@ -656,22 +639,68 @@ export function BillingScreen() {
     }
   }
 
-  async function saveBill(print: boolean) {
+  /**
+   * Prints the bill for the guest to check (no number, "not paid") — the
+   * order stays open. A held order is marked so the floor shows "Bill printed".
+   */
+  async function printPreBill() {
+    if (!device || !snapshot || cart.length === 0) return;
+    const { payload } = buildBillPayload({
+      clientId: crypto.randomUUID(),
+      device,
+      sequence: { fyLabel: financialYearLabel(new Date(), snapshot.organization.timeZone), seq: 0 },
+      billedAt: new Date(),
+      cart,
+      draft: {
+        type: orderType,
+        tableLabel,
+        customerName,
+        customerPhone,
+        discount,
+        paymentMethod: 'CASH',
+      },
+    });
+    const preBill: LocalBill = {
+      clientId: payload.clientId,
+      billNumber: 'PRE-BILL',
+      billedAt: payload.billedAt,
+      payload,
+      status: 'PENDING',
+    };
+    const receiptPrinter = printSettings.silentReceipt ? snapshot.receiptPrinter : null;
+    let printed = false;
+    if (printSettings.bridgeUrl && receiptPrinter) {
+      const r = await bridgePrint(
+        printSettings.bridgeUrl,
+        receiptPrinter,
+        buildBillReceiptBytes(payload, snapshot.organization, null, true),
+      );
+      printed = r.ok;
+    }
+    if (!printed) setPrinting({ type: 'bills', bills: [preBill], preBill: true });
+    if (activeOrder && buildKots(cart, sent, () => null).length === 0) {
+      const updated = { ...activeOrder, billPrintedAt: new Date().toISOString() };
+      await saveRunningOrder(updated);
+      setActiveOrder(updated);
+      await reloadRunning();
+    }
+    toast.success('Bill printed — the order stays open until you settle it.');
+  }
+
+  /** Opens the payment window — nothing is closed until it is confirmed there. */
+  function openSettle() {
     if (!device || !snapshot || cart.length === 0 || busy) return;
     if (totals.total <= 0) {
       toast.error('Bill total must be more than zero.');
       return;
     }
-    const splitRows = splitPay
-      ? payRows.map((r) => ({ method: r.method, amount: Number(r.amount) || 0 }))
-      : null;
-    if (splitRows) {
-      const problem = validatePayments(splitRows, totals.total);
-      if (problem) {
-        toast.error(problem);
-        return;
-      }
-    }
+    setShowSettle(true);
+  }
+
+  /** Issues the bill with the confirmed payments and closes the order. */
+  async function settleBill({ payments, print }: SettleResult) {
+    if (!device || !snapshot || cart.length === 0 || busy) return;
+    setShowSettle(false);
     setBusy(true);
     try {
       const billedAt = new Date();
@@ -691,12 +720,12 @@ export function BillingScreen() {
               customerName,
               customerPhone,
               discount,
-              paymentMethod: payment,
-              payments: splitRows ? normalizePayments(splitRows) : undefined,
+              paymentMethod: payments[0]?.method ?? 'CASH',
+              payments,
             },
           }).payload,
       );
-      toast.success(`Bill ${bill.billNumber} saved · ${money(bill.payload.totals.total)}`);
+      toast.success(`Bill ${bill.billNumber} settled · ${money(bill.payload.totals.total)}`);
       const kots = printSettings.autoKot ? buildKots(cart, sent, resolveStation) : [];
       const jobs = await kotJobs(kots, bill.billNumber);
       if (activeOrder) await deleteRunningOrder(activeOrder.id);
@@ -719,8 +748,9 @@ export function BillingScreen() {
         e.preventDefault();
         void sendKotAndHold();
       } else if (e.key === 'F9' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+        if (showSettle) return;
         e.preventDefault();
-        void saveBill(true);
+        openSettle();
       } else if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') {
         e.preventDefault();
         searchRef.current?.focus();
@@ -796,7 +826,6 @@ export function BillingScreen() {
   ).length;
   const canCancel = snapshot.permissions?.canCancelBills ?? false;
   const rejected = bills.filter((b) => b.status === 'REJECTED').length;
-  const change = payment === 'CASH' && Number(tendered) > 0 ? Number(tendered) - totals.total : 0;
   const hasTables = (snapshot.tables?.length ?? 0) > 0;
   const itemCount = cart.reduce((s, l) => s + l.quantity, 0);
   const categoryIndex = new Map(snapshot.categories.map((c, i) => [c.id, i]));
@@ -1263,122 +1292,6 @@ export function BillingScreen() {
                 </div>
               </dl>
 
-              <div className="flex flex-wrap gap-1">
-                {(['CASH', 'UPI', 'CARD'] as const).map((m) => (
-                  <Button
-                    key={m}
-                    size="sm"
-                    variant={!splitPay && payment === m ? 'default' : 'outline'}
-                    onClick={() => {
-                      setSplitPay(false);
-                      setPayment(m);
-                    }}
-                  >
-                    {m === 'CASH' ? 'Cash' : m}
-                  </Button>
-                ))}
-                <Button
-                  size="sm"
-                  variant={splitPay ? 'default' : 'outline'}
-                  onClick={() => {
-                    setSplitPay(true);
-                    setPayRows((rows) =>
-                      rows.length > 0 ? rows : [{ method: 'CASH', amount: String(totals.total) }],
-                    );
-                  }}
-                >
-                  Split payment
-                </Button>
-              </div>
-              {splitPay && (
-                <div className="grid gap-1 text-sm">
-                  {payRows.map((row, i) => (
-                    <div key={i} className="flex gap-2">
-                      <select
-                        aria-label={`Payment ${i + 1} method`}
-                        value={row.method}
-                        onChange={(e) =>
-                          setPayRows((rs) =>
-                            rs.map((r, j) =>
-                              j === i
-                                ? { ...r, method: e.target.value as PaymentRow['method'] }
-                                : r,
-                            ),
-                          )
-                        }
-                        className="border-input rounded-md border bg-transparent px-2"
-                      >
-                        <option value="CASH">Cash</option>
-                        <option value="UPI">UPI</option>
-                        <option value="CARD">Card</option>
-                      </select>
-                      <Input
-                        value={row.amount}
-                        onChange={(e) =>
-                          setPayRows((rs) =>
-                            rs.map((r, j) => (j === i ? { ...r, amount: e.target.value } : r)),
-                          )
-                        }
-                        inputMode="decimal"
-                        aria-label={`Payment ${i + 1} amount`}
-                        className="h-8"
-                      />
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setPayRows((rs) => rs.filter((_, j) => j !== i))}
-                      >
-                        ×
-                      </Button>
-                    </div>
-                  ))}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="justify-self-start"
-                    onClick={() =>
-                      setPayRows((rs) => [
-                        ...rs,
-                        {
-                          method: 'UPI',
-                          amount: String(
-                            remainingToPay(
-                              rs.map((r) => ({ method: r.method, amount: Number(r.amount) || 0 })),
-                              totals.total,
-                            ),
-                          ),
-                        },
-                      ])
-                    }
-                  >
-                    Add payment
-                  </Button>
-                  <p className="text-muted-foreground text-xs">
-                    {validatePayments(
-                      payRows.map((r) => ({ method: r.method, amount: Number(r.amount) || 0 })),
-                      totals.total,
-                    ) ?? 'Payments match the total.'}
-                  </p>
-                </div>
-              )}
-              {!splitPay && payment === 'CASH' && (
-                <div className="flex items-center gap-2 text-sm">
-                  <Input
-                    value={tendered}
-                    onChange={(e) => setTendered(e.target.value)}
-                    placeholder="Cash received"
-                    inputMode="decimal"
-                    aria-label="Cash received"
-                    className="h-8"
-                  />
-                  {change > 0 && (
-                    <span className="shrink-0 font-medium text-emerald-600 dark:text-emerald-400">
-                      Return {money(change)}
-                    </span>
-                  )}
-                </div>
-              )}
-
               <div className="grid grid-cols-3 gap-2 pt-1">
                 <button
                   type="button"
@@ -1386,23 +1299,28 @@ export function BillingScreen() {
                   disabled={busy || cart.length === 0}
                   className="rounded-lg bg-sky-600 px-2 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-sky-500 disabled:opacity-40"
                 >
-                  KOT / Hold (F8)
+                  KOT (F8)
+                  <span className="block text-[10px] font-normal opacity-80">order stays open</span>
                 </button>
                 <Button
                   variant="outline"
-                  className="h-auto py-2.5 font-semibold"
-                  onClick={() => void saveBill(false)}
+                  className="h-auto flex-col gap-0 py-2.5 font-semibold"
+                  onClick={() => void printPreBill()}
                   disabled={busy || cart.length === 0}
                 >
-                  Save
+                  Print bill
+                  <span className="text-muted-foreground block text-[10px] font-normal">
+                    not paid yet
+                  </span>
                 </Button>
                 <button
                   type="button"
-                  onClick={() => void saveBill(true)}
+                  onClick={openSettle}
                   disabled={busy || cart.length === 0}
                   className="rounded-lg bg-emerald-600 px-2 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-500 disabled:opacity-40"
                 >
-                  Save &amp; Print (F9)
+                  Settle (F9)
+                  <span className="block text-[10px] font-normal opacity-80">take payment</span>
                 </button>
               </div>
               {cart.length > 0 && (
@@ -1469,6 +1387,15 @@ export function BillingScreen() {
           onConfirm={(summary, note) => void confirmDayEnd(summary, note)}
         />
       )}
+      {showSettle && (
+        <BillingSettleDialog
+          title={orderTitle}
+          total={totals.total}
+          money={money}
+          onClose={() => setShowSettle(false)}
+          onConfirm={(result) => void settleBill(result)}
+        />
+      )}
       {showPrintSettings && (
         <BillingPrintSettingsDialog
           settings={printSettings}
@@ -1497,6 +1424,7 @@ export function BillingScreen() {
                   organization={snapshot.organization}
                   money={money}
                   cancelReason={bill.cancel?.reason}
+                  preBill={printing.preBill}
                 />
               ))}
             </>

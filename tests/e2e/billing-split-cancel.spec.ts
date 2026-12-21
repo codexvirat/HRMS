@@ -64,12 +64,13 @@ test('split payment, split bill, offline cancel and day-end close', async ({ pag
   await add(page, 'CH', 2);
   await add(page, 'SM');
   await expect(page.getByTestId('bill-total')).toHaveText('₹74.00');
-  await page.getByRole('button', { name: 'Split payment' }).click();
+  await page.getByRole('button', { name: /Settle \(F9\)/ }).click();
+  await page.getByRole('radio', { name: 'Split' }).click();
   await page.getByLabel('Payment 1 amount').fill('50');
   await page.getByRole('button', { name: 'Add payment' }).click();
   await expect(page.getByLabel('Payment 2 amount')).toHaveValue('24');
   await expect(page.getByText('Payments match the total.')).toBeVisible();
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Settle', exact: true }).click();
   await expect(billRow(page, '00001').getByText('Synced')).toBeVisible({ timeout: 15_000 });
 
   // 2. Split bill: 4 chai + 2 samosa → bill 1 (2 chai + 1 samosa, cash), bill 2 (same, UPI).

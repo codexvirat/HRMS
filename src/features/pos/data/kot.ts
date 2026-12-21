@@ -152,16 +152,17 @@ export function buildBillReceiptBytes(
   bill: BillSyncInput,
   organization: { name: string; gstin: string | null; timeZone: string },
   cancelReason?: string | null,
+  preBill = false,
 ): Uint8Array {
   const totals = computeBill(bill.lines, bill.discount ?? null);
   const money = (v: number) => v.toFixed(2);
   const w = new EscPosWriter(32);
   w.align('center').bold(organization.name);
   if (organization.gstin) w.line(`GSTIN: ${organization.gstin}`);
-  w.line('TAX INVOICE');
+  w.line(preBill ? 'BILL - NOT PAID' : 'TAX INVOICE');
   if (cancelReason) w.bold('*** CANCELLED ***').line(cancelReason);
   w.align('left');
-  w.pair(`Bill ${bill.billNumber}`, TYPE_LABEL[bill.type] ?? bill.type);
+  w.pair(preBill ? 'Pre-bill' : `Bill ${bill.billNumber}`, TYPE_LABEL[bill.type] ?? bill.type);
   w.line(
     new Intl.DateTimeFormat('en-IN', {
       timeZone: organization.timeZone,
@@ -184,7 +185,9 @@ export function buildBillReceiptBytes(
   }
   if (totals.roundOff !== 0) w.pair('Round off', money(totals.roundOff));
   w.bold(`TOTAL  Rs.${money(totals.total)}`);
-  w.line(`Paid: ${bill.payments.map((p) => `${p.method} ${money(p.amount)}`).join(', ')}`);
+  if (!preBill) {
+    w.line(`Paid: ${bill.payments.map((p) => `${p.method} ${money(p.amount)}`).join(', ')}`);
+  }
   w.align('center').feed(1).line('Thank you! Visit again.');
   w.feed(3).cut();
   return w.toBytes();

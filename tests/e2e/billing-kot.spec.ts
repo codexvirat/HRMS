@@ -128,7 +128,7 @@ test('KOT per station via the print bridge; only changes are sent', async ({ pag
     await add('PT');
     await add('PT');
     await add('MJ');
-    await page.getByRole('button', { name: /KOT \/ Hold/ }).click();
+    await page.getByRole('button', { name: /^KOT \(F8\)/ }).click();
     await expect(page.getByText('KOT sent to Bar, Kitchen')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole('button', { name: /Table T4/ })).toBeVisible();
 
@@ -146,7 +146,8 @@ test('KOT per station via the print bridge; only changes are sent', async ({ pag
     await expect(page.getByText('Running · Table T4')).toBeVisible();
     await add('PT');
     await page.getByRole('button', { name: 'Decrease Mojito' }).click();
-    await page.getByRole('button', { name: /Save & Print/ }).click();
+    await page.getByRole('button', { name: /Settle \(F9\)/ }).click();
+    await page.getByRole('button', { name: /Settle & Print/ }).click();
 
     await expect.poll(() => kitchen.jobs.length).toBe(2);
     expect(kitchen.jobs[1]).toContain('KOT #2 - KITCHEN');
