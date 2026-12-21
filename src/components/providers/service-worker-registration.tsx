@@ -6,7 +6,10 @@ import { useEffect } from 'react';
 export function ServiceWorkerRegistration() {
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;
-    navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+    const version = process.env.NEXT_PUBLIC_APP_VERSION ?? 'dev';
+    navigator.serviceWorker
+      .register(`/sw.js?v=${encodeURIComponent(version)}`)
+      .catch(() => undefined);
   }, []);
 
   return null;

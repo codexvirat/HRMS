@@ -24,7 +24,14 @@ const securityHeaders = [
     : []),
 ];
 
+// Changes on every build / dev-server start. The service worker is
+// registered as /sw.js?v=<this>, so each new version installs a fresh
+// worker that drops the previous version's cached pages and assets — users
+// never keep running an old app after an update.
+const APP_VERSION = process.env.VERCEL_GIT_COMMIT_SHA ?? Date.now().toString(36);
+
 const nextConfig: NextConfig = {
+  env: { NEXT_PUBLIC_APP_VERSION: APP_VERSION },
   async headers() {
     return [
       {

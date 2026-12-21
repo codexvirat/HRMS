@@ -7,7 +7,11 @@
 // src/features/pos/offline/order-queue.ts) that this service worker isn't
 // involved in.
 
-const CACHE_VERSION = 'v1';
+// One cache per app version (see next.config.ts / service-worker-registration):
+// a new version installs a new worker whose activate step deletes every
+// older cache, so stale pages / JS / CSS from a previous release are never
+// served again.
+const CACHE_VERSION = new URL(self.location.href).searchParams.get('v') || 'v1';
 const CACHE_NAME = `hrms-shell-${CACHE_VERSION}`;
 const PRECACHE_URLS = ['/offline', '/icon.svg'];
 
